@@ -1,0 +1,38 @@
+$ErrorActionPreference = 'Stop'
+if ($env:PROCESSOR_ARCHITECTURE -ne 'AMD64' -and $env:PROCESSOR_ARCHITECTURE -ne 'ARM64' -and $env:PROCESSOR_ARCHITEW6432 -ne 'AMD64') {
+    throw 'This installer requires 64-bit Windows with x64 executable support.'
+}
+
+$directory = Join-Path $env:LOCALAPPDATA 'Programs\CLI Sweep'
+$target = Join-Path $directory 'cli-sweep.exe'
+New-Item -ItemType Directory -Force -Path $directory | Out-Null
+$temporary = Join-Path $directory ('.cli-sweep-' + [Guid]::NewGuid() + '.exe')
+Write-Host 'Installing CLI Sweep for your user account...'
+try {
+    $payload = @'
+@PAYLOAD@
+'@
+    [IO.File]::WriteAllBytes($temporary, [Convert]::FromBase64String($payload))
+    if ((Get-FileHash -LiteralPath $temporary -Algorithm SHA256).Hash -ne '@SHA256@') {
+        throw 'The embedded binary failed verification. Download the installer again.'
+    }
+    & $temporary --help | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw 'The binary could not start on this system.' }
+    if ([IO.File]::Exists($target)) {
+        [IO.File]::Replace($temporary, $target, $null)
+    } else {
+        [IO.File]::Move($temporary, $target)
+    }
+} finally {
+    if (Test-Path -LiteralPath $temporary) { Remove-Item -LiteralPath $temporary }
+}
+$userPath = [Environment]::GetEnvironmentVariable('Path', 'User')
+$paths = @($userPath -split ';' | Where-Object { $_ })
+if ($paths -notcontains $directory) {
+    [Environment]::SetEnvironmentVariable('Path', (($paths + $directory) -join ';'), 'User')
+}
+Write-Host "Installed $target"
+Write-Host 'Run cli-sweep from a new terminal to open the menu again.'
+if (-not [Console]::IsInputRedirected -and -not [Console]::IsOutputRedirected) {
+    & $target
+}

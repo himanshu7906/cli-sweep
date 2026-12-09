@@ -1,0 +1,111 @@
+# CLI Sweep
+
+CLI Sweep helps you find large hidden files, inspect common developer caches,
+locate commands, and uninstall packages. The standalone executable bundles Python. Running from source requires Python 3.9 or newer.
+
+## Install
+
+Download the terminal installer for your operating system and processor.
+From its download folder, run one command:
+
+| Platform | Command |
+| --- | --- |
+| Linux x86-64 | `sh ./install-cli-sweep-linux-x86_64.sh` |
+| Linux ARM64 | `sh ./install-cli-sweep-linux-arm64.sh` |
+| macOS Apple silicon | `sh ./install-cli-sweep-macos-arm64.sh` |
+| macOS Intel | `sh ./install-cli-sweep-macos-x86_64.sh` |
+| Windows x64 (PowerShell) | `.\install-cli-sweep-windows-x64.exe` |
+
+The installer contains the executable, checks its integrity, installs it for
+your user account, and opens the menu in an interactive terminal. macOS and
+Linux install to `~/.local/bin/cli-sweep`. Windows adds the install folder
+to your user PATH for new terminals.
+
+### Run the binary directly
+
+Download the binary ZIP for your operating system and processor, then extract it.
+
+- Windows (x64) — open PowerShell in the extracted folder and run `.\cli-sweep.exe`.
+- macOS (Apple silicon or Intel) and Linux (ARM64 or x86-64) — open a terminal in the extracted folder and run `chmod +x cli-sweep && ./cli-sweep`.
+
+To install for repeated use on macOS or Linux, run
+`mkdir -p ~/.local/bin && install -m 755 cli-sweep ~/.local/bin/cli-sweep`.
+You can then run `~/.local/bin/cli-sweep` from anywhere, or `cli-sweep` if
+`~/.local/bin` is on your PATH. On Windows, put `cli-sweep.exe` in a folder
+on your user PATH to launch it from any terminal.
+
+Running without arguments in a terminal opens a numbered menu. Use it to scan,
+select a file or cache for quarantine, review installed packages, and manage
+quarantined items. You can still run a specific command directly, such as
+`./cli-sweep scan` on macOS/Linux or `.\cli-sweep.exe scan` on Windows.
+
+### Python alternatives
+
+Download the wheel or portable Python archive from the repository’s GitHub Releases page. From the folder containing the wheel, run the command for your platform.
+
+- Windows — `py -m pip install --user cli_sweep-0.1.0-py3-none-any.whl`
+- macOS and Linux — `pipx install ./cli_sweep-0.1.0-py3-none-any.whl` if you have pipx
+
+You can also run the portable file directly without installing. Use
+`py cli-sweep.pyz --help` on Windows or `python3 cli-sweep.pyz --help` on
+macOS and Linux. Replace `cli-sweep` in the examples with that portable command
+prefix if you choose this option. From a source checkout, use `pipx install .` or run `python -m cli_sweep --help` without installing.
+
+## Find what is taking up space
+
+```text
+cli-sweep scan
+cli-sweep scan --kind hidden --root ~/projects --limit 15
+cli-sweep scan --kind cache
+cli-sweep locate node
+cli-sweep packages
+cli-sweep packages npm
+```
+
+The scan lists hidden entries directly inside your home folder or selected
+directory and includes nested files when calculating directory sizes. It detects
+dot names and Windows hidden attributes. It skips links and junctions. Sizes
+are logical estimates. Hard links, compression, and overlapping rows can affect
+the difference between these figures and the space you recover. Modification
+dates show when the listed entry changed and cannot establish whether you use it.
+A scan can take time when a hidden directory contains many files.
+
+Cache discovery uses common default locations for npm, pip, Homebrew, and Go.
+Environment overrides and nonstandard cache locations require manual inspection.
+Supported package inventories are npm global packages, pipx environments,
+Homebrew formulas and casks, and Cargo-installed binaries. OS-level package
+managers and project-local dependencies are outside this version's inventory.
+
+## Clean up a cache or hidden entry
+
+Close tools using the selected files before moving them. Copy the exact hidden
+path from the scan or pick a cache by the name shown after `cache/`.
+
+```text
+cli-sweep clean-cache npm
+cli-sweep quarantine "~/.old-tool-cache"
+cli-sweep staged
+cli-sweep restore ID
+cli-sweep purge ID
+```
+
+Quarantine moves one item into `.cli-sweep-quarantine` in your home folder.
+If the source is on a different filesystem, the move fails and the source
+stays in place. Space is reclaimed after `purge`, which permanently deletes the
+selected quarantined item. Restore requires the original parent folder and a
+vacant destination. If a tool recreates a cache, move the new cache out of the
+way before restoring the original. Keep important config, credentials, and
+project metadata out of quarantine unless you intend to remove them.
+
+## Uninstall a package
+
+```text
+cli-sweep uninstall npm typescript
+cli-sweep uninstall pipx httpie
+cli-sweep uninstall brew jq --kind formula
+cli-sweep uninstall cargo ripgrep
+```
+
+CLI Sweep checks that the package is listed and asks for confirmation before
+calling its uninstall command. Package removal uses the manager's normal
+behavior and cannot be restored through quarantine.

@@ -1,0 +1,54 @@
+#!/bin/sh
+set -eu
+
+case "$(uname -s):$(uname -m)" in
+    @PLATFORM@) ;;
+    *) printf '%s\n' 'This CLI Sweep installer targets @PLATFORM@.' >&2; exit 1 ;;
+esac
+
+directory="$HOME/.local/bin"
+target="$directory/cli-sweep"
+mkdir -p "$directory"
+temporary=$(mktemp "$directory/.cli-sweep.XXXXXXXX")
+trap 'rm -f "$temporary"' 0
+trap 'exit 1' HUP INT TERM
+
+printf '%s\n' 'Installing CLI Sweep for your user account...'
+if [ "$(uname -s)" = Darwin ]; then
+    decode=-D
+else
+    decode=-d
+fi
+base64 "$decode" > "$temporary" <<'CLI_SWEEP_PAYLOAD'
+@PAYLOAD@
+CLI_SWEEP_PAYLOAD
+
+if command -v sha256sum >/dev/null 2>&1; then
+    checksum=$(sha256sum < "$temporary")
+else
+    checksum=$(shasum -a 256 < "$temporary")
+fi
+if [ "${checksum%% *}" != '@SHA256@' ]; then
+    printf '%s\n' 'The embedded binary failed verification. Download the installer again.' >&2
+    exit 1
+fi
+chmod 755 "$temporary"
+if ! "$temporary" --help >/dev/null; then
+    printf '%s\n' 'The binary could not start on this system.' >&2
+    exit 1
+fi
+if [ -d "$target" ]; then
+    printf 'Installation path is a directory: %s\n' "$target" >&2
+    exit 1
+fi
+mv -f "$temporary" "$target"
+printf 'Installed %s\n' "$target"
+if [ "$(command -v cli-sweep || true)" = "$target" ]; then
+    printf '%s\n' 'Run cli-sweep to open the menu again.'
+else
+    printf '%s\n' 'Run ~/.local/bin/cli-sweep to open the menu again.'
+fi
+if [ -t 0 ] && [ -t 1 ]; then
+    trap - 0 HUP INT TERM
+    exec "$target"
+fi

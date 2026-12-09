@@ -1,0 +1,87 @@
+#!/bin/sh
+set -eu
+
+platform="$(uname -s):$(uname -m)"
+case "$platform" in
+    @PLATFORM@) ;;
+    *) printf 'This CLI Sweep installer targets %s. Your terminal reports %s.\n' '@PLATFORM@' "$platform" >&2; exit 1 ;;
+esac
+
+root="$HOME/.local/share/cli-sweep"
+bin="$HOME/.local/bin"
+runtime="$root/@VERSION@"
+launcher="$bin/cli-sweep"
+mkdir -p "$root" "$bin"
+stage=$(mktemp -d "$root/.install.XXXXXXXX")
+temporary=
+lock=
+trap 'if [ -n "$temporary" ]; then rm -f "$temporary"; fi; rm -rf "$stage"; if [ -n "$lock" ]; then rmdir "$lock"; fi' 0
+trap 'exit 1' HUP INT TERM
+umask 077
+if ! mkdir "$root/.install-lock"; then
+    printf '%s\n' 'Another CLI Sweep installation may be running.' >&2
+    exit 1
+fi
+lock="$root/.install-lock"
+
+if [ "$(uname -s)" = Darwin ]; then
+    decode=-D
+else
+    decode=-d
+fi
+
+verify() {
+    if command -v sha256sum >/dev/null 2>&1; then
+        hash=$(sha256sum < "$1")
+    else
+        hash=$(shasum -a 256 < "$1")
+    fi
+    if [ "${hash%% *}" != "$2" ]; then
+        printf '%s\n' 'The embedded files failed integrity verification. Download the installer again.' >&2
+        exit 1
+    fi
+}
+
+printf '%s\n' 'Installing CLI Sweep for your user account...'
+if [ ! -x "$runtime/python/bin/python3" ] || [ ! -f "$runtime/cli-sweep.pyz" ]; then
+    base64 "$decode" > "$stage/runtime.tar.gz" <<'CLI_SWEEP_RUNTIME'
+@RUNTIME@
+CLI_SWEEP_RUNTIME
+    verify "$stage/runtime.tar.gz" '@RUNTIME_SHA256@'
+
+    base64 "$decode" > "$stage/cli-sweep.pyz" <<'CLI_SWEEP_APP'
+@APP@
+CLI_SWEEP_APP
+    verify "$stage/cli-sweep.pyz" '@APP_SHA256@'
+
+    tar -xzf "$stage/runtime.tar.gz" -C "$stage"
+    rm "$stage/runtime.tar.gz"
+    "$stage/python/bin/python3" -I "$stage/cli-sweep.pyz" --help >/dev/null
+    if [ -e "$runtime" ]; then
+        printf 'An incomplete runtime already exists at %s\n' "$runtime" >&2
+        exit 1
+    fi
+    mv "$stage" "$runtime"
+fi
+
+"$runtime/python/bin/python3" -I "$runtime/cli-sweep.pyz" --help >/dev/null
+temporary=$(mktemp "$bin/.cli-sweep.XXXXXXXX")
+cat > "$temporary" <<'CLI_SWEEP_LAUNCHER'
+#!/bin/sh
+runtime="$HOME/.local/share/cli-sweep/@VERSION@"
+exec "$runtime/python/bin/python3" -I "$runtime/cli-sweep.pyz" "$@"
+CLI_SWEEP_LAUNCHER
+chmod 755 "$temporary"
+if [ -d "$launcher" ]; then
+    printf 'Installation path is a directory: %s\n' "$launcher" >&2
+    exit 1
+fi
+mv -f "$temporary" "$launcher"
+printf 'Installed %s\n' "$launcher"
+printf '%s\n' 'Run ~/.local/bin/cli-sweep to open the menu again.'
+if [ -t 0 ] && [ -t 1 ]; then
+    rm -rf "$stage"
+    rmdir "$lock"
+    trap - 0 HUP INT TERM
+    exec "$launcher"
+fi
