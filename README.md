@@ -10,13 +10,13 @@ Run the command for your platform. It downloads and verifies the installer, inst
 **macOS and Linux (bash or zsh)**
 
 ```sh
-installer="$(curl -fsSL https://github.com/himanshu7906/cli-sweep/releases/download/v0.2.2/install-release.sh)" && sh -c "$installer"
+installer="$(curl -fsSL https://github.com/himanshu7906/cli-sweep/releases/download/v0.2.3/install-release.sh)" && sh -c "$installer"
 ```
 
 **Windows x64 (PowerShell)**
 
 ```powershell
-& { $ErrorActionPreference = 'Stop'; $exe = Join-Path $env:TEMP ('cli-sweep-' + [guid]::NewGuid().ToString() + '.exe'); try { Invoke-WebRequest -UseBasicParsing 'https://github.com/himanshu7906/cli-sweep/releases/download/v0.2.2/install-cli-sweep-windows-x64.exe' -OutFile $exe; if ((Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash -ne 'd62b4802bd78d0353c3094e0c21dca72b99edfd2b837df6a4f47c923f8aeba86') { throw 'Installer checksum verification failed.' }; & $exe --install-only; if ($LASTEXITCODE -ne 0) { throw 'CLI Sweep installation failed.' } } finally { Remove-Item -LiteralPath $exe -Force -ErrorAction SilentlyContinue }; $dir = Join-Path $env:LOCALAPPDATA 'Programs\CLI Sweep'; if (($env:Path -split ';') -notcontains $dir) { $env:Path = "$dir;$env:Path" }; & (Join-Path $dir 'cli-sweep.exe') }
+& { $ErrorActionPreference = 'Stop'; $exe = Join-Path $env:TEMP ('cli-sweep-' + [guid]::NewGuid().ToString() + '.exe'); try { Invoke-WebRequest -UseBasicParsing 'https://github.com/himanshu7906/cli-sweep/releases/download/v0.2.3/install-cli-sweep-windows-x64.exe' -OutFile $exe; if ((Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash -ne 'e8ccf3ee404b3ebb37966f24e1a8fbc1c35eef2eb36bfaea964b00f46ec4eb79') { throw 'Installer checksum verification failed.' }; & $exe --install-only; if ($LASTEXITCODE -ne 0) { throw 'CLI Sweep installation failed.' } } finally { Remove-Item -LiteralPath $exe -Force -ErrorAction SilentlyContinue }; $dir = Join-Path $env:LOCALAPPDATA 'Programs\CLI Sweep'; if (($env:Path -split ';') -notcontains $dir) { $env:Path = "$dir;$env:Path" }; & (Join-Path $dir 'cli-sweep.exe') }
 ```
 
 ### Manual download
@@ -49,7 +49,7 @@ You can then run `~/.local/bin/cli-sweep` from anywhere, or `cli-sweep` if
 `~/.local/bin` is on your PATH. On Windows, put `cli-sweep.exe` in a folder
 on your user PATH to launch it from any terminal.
 
-Running without arguments opens the main menu. Start with **Find large files and caches** or choose **Help and getting started** for a walkthrough. Use a number to select, **N** or **P** to move between pages, and **0** or **Enter** to go back. Scan results show the estimated size and modification date in a table that adapts to your terminal width. Set `NO_COLOR=1` to use the plain-text theme. Select an item to review its full path before choosing what to do.
+Running without arguments opens a card-style dashboard. Start with **Find large files and caches** or choose **Help and getting started** for a walkthrough. Use a number to select, **N** or **P** to move between pages, and **0** or **Enter** to go back. Scan results show the estimated size and modification date in a table that adapts to your terminal width. Size bars compare files with the largest item in the scan. Set `NO_COLOR=1` to use the plain-text theme. Select an item to review its full path before choosing what to do.
 
 You can still run a specific command directly, such as
 `./cli-sweep scan` on macOS/Linux or `.\cli-sweep.exe scan` on Windows.
@@ -58,8 +58,8 @@ You can still run a specific command directly, such as
 
 Download the wheel or portable Python archive from the repository’s GitHub Releases page. From the folder containing the wheel, run the command for your platform.
 
-- Windows — `py -m pip install --user cli_sweep-0.2.2-py3-none-any.whl`
-- macOS and Linux — `pipx install ./cli_sweep-0.2.2-py3-none-any.whl` if you have pipx
+- Windows — `py -m pip install --user cli_sweep-0.2.3-py3-none-any.whl`
+- macOS and Linux — `pipx install ./cli_sweep-0.2.3-py3-none-any.whl` if you have pipx
 
 You can also run the portable file directly without installing. Use
 `py cli-sweep.pyz --help` on Windows or `python3 cli-sweep.pyz --help` on

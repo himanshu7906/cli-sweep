@@ -9,7 +9,7 @@ case "$(uname -s):$(uname -m)" in
     *) printf '%s\n' 'No CLI Sweep installer is available for this platform.' >&2; exit 1 ;;
 esac
 
-release=https://github.com/himanshu7906/cli-sweep/releases/download/v0.2.2
+release=https://github.com/himanshu7906/cli-sweep/releases/download/v0.2.3
 asset="install-cli-sweep-$platform.sh"
 directory=$(mktemp -d)
 trap 'rm -f "$directory/$asset" "$directory/SHA256SUMS.txt"; rmdir "$directory"' 0

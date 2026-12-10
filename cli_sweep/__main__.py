@@ -355,23 +355,61 @@ def fitted(text, width):
     return text
 
 
-def heading(title, description):
+def glyphs():
+    try:
+        "╭─╮│╰╯█░".encode(sys.stdout.encoding or "ascii")
+    except UnicodeEncodeError:
+        return "+-+|++#."
+    return "╭─╮│╰╯█░"
+
+
+def panel(lines, width, *, accent="36", highlight_first=True):
+    tl, horizontal, tr, vertical, bl, br, _, _ = glyphs()
+    yield style(tl + horizontal * (width - 2) + tr, accent)
+    for index, line in enumerate(lines):
+        text = fitted(line, width - 4)
+        padding = " " * (width - 4 - sum(map(cell_width, text)))
+        content = style(text, "1;" + accent) if highlight_first and index == 0 else text
+        yield style(vertical, accent) + " " + content + padding + " " + style(vertical, accent)
+    yield style(bl + horizontal * (width - 2) + br, accent)
+
+
+def heading(title, description, *, accent="36"):
     width = terminal_width()
-    print()
-    print(style("+" + "-" * (width - 2) + "+", "36"))
-    label = fitted("CLI SWEEP  /  " + title, width - 4)
-    padding = width - 4 - sum(map(cell_width, label))
-    print(style("| " + label + " " * padding + " |", "1;36"))
-    print(style("+" + "-" * (width - 2) + "+", "36"))
+    label = "CLI SWEEP  /  " + title
+    lines = [label, ""] if len(label) <= width - 4 else ["CLI SWEEP", title, ""]
     for line in description.splitlines():
-        print(textwrap.fill(line, width=width - 3, initial_indent="  ", subsequent_indent="  ",
-                            break_long_words=True, break_on_hyphens=False))
+        lines.extend(textwrap.wrap(line, width=width - 4, break_on_hyphens=False) or [""])
+    print()
+    print("\n".join(panel(lines, width, accent=accent)))
     print()
 
 
-def choose(title, description, options, *, back="Main menu", columns=()):
+def menu_cards(options, width):
+    paired = width >= 72
+    card_width = (width - 2) // 2 if paired else width
+    step = 2 if paired else 1
+    for start in range(0, len(options), step):
+        cards = []
+        for index, (title, detail) in enumerate(options[start:start + step], start + 1):
+            lines = textwrap.wrap(f"[{index}] {title}", width=card_width - 4, break_on_hyphens=False)
+            lines.extend(textwrap.wrap(detail, width=card_width - 4, break_on_hyphens=False))
+            cards.append(lines)
+        height = max(map(len, cards))
+        rendered = [panel(lines + [""] * (height - len(lines)), card_width,
+                          accent="36" if start < 2 else "34") for lines in cards]
+        for row in zip(*rendered):
+            print("  ".join(row))
+
+
+def size_bar(filled, width=10):
+    _, _, _, _, _, _, full, empty = glyphs()
+    return style(full * filled, "1;36") + style(empty * (width - filled), "34")
+
+
+def choose(title, description, options, *, back="Main menu", columns=False, cards=(), accent="36"):
     options = list(options)
-    heading(title, description)
+    heading(title, description, accent=accent)
     if not options:
         return None
     width = terminal_width()
@@ -380,18 +418,23 @@ def choose(title, description, options, *, back="Main menu", columns=()):
     while True:
         start = page * page_size
         shown = options[start:start + page_size]
-        show_columns = columns and width >= 48
+        if cards:
+            menu_cards(cards, width)
+        show_columns = columns and width >= 55
         if show_columns:
-            print(style(f"      {columns[0]:>10}  {columns[1]:10}  {columns[2]}", "1;36"))
-            print("      " + "-" * (width - 6))
-        for index, (label, _) in enumerate(shown, 1):
+            print(style(f"      {'SIZE':>10}  {'RELATIVE':10}  {'MODIFIED':10}  ITEM", "1;36"))
+            print("      " + glyphs()[1] * (width - 6))
+        for index, (label, _) in enumerate(() if cards else shown, 1):
             key = style(f"[{index}]", "1;36")
-            if show_columns:
-                first, second, last = label
-                print(f"  {key} {first:>10}  {second:10}  {fitted(last, width - 30)}")
-            elif columns:
-                print(f"  {key} {fitted(label[-1], width - 6)}")
-                print(f"      {label[0]}  {label[1]}")
+            if columns:
+                size, modified, name, filled = label
+                bar = size_bar(filled)
+                if show_columns:
+                    print(f"  {key} {size:>10}  {bar}  {modified:10}  {fitted(name, width - 42)}")
+                else:
+                    print(f"  {key} {fitted(name, width - 6)}")
+                    metadata = f"      {size}  {modified}"
+                    print(metadata + (f"  {bar}" if len(metadata) + 12 <= width else ""))
             else:
                 lines = textwrap.wrap(label, width=width - 6, break_on_hyphens=False)
                 print(f"  {key} {lines[0]}")
@@ -448,21 +491,25 @@ def browse_files():
         print("No matching items found in the selected location.")
         return
     results = []
+    largest = max(row[0] for row in rows)
     for row in rows:
         total, category, path, modified, partial = row
         date = datetime.fromtimestamp(modified).date()
         name = category.split("/", 1)[-1] if scan_kind == "cache" else path.name
         suffix = " (partial)" if partial else ""
-        results.append(((display_size(total).strip(), str(date), f"{name!r}{suffix}"), row))
-    row = choose("Scan results", "Select an item to review its full path and cleanup options.",
-                 results, columns=("SIZE", "MODIFIED", "ITEM"))
+        filled = (total * 10 + largest - 1) // largest if largest else 0
+        results.append(((display_size(total).strip(), str(date), f"{name!r}{suffix}", filled), row))
+    row = choose("Scan results", f"{len(rows)} items found. Bars compare each item with the largest result. "
+                 "Select an item to review its full path.",
+                 results, columns=True)
     if row is None:
         return
     total, _, path, modified, partial = row
     heading("Review before quarantining", f"Path: {str(path)!r}\n"
             f"Estimated size: {display_size(total).strip()}{' (partial)' if partial else ''}\n"
             f"Modified: {datetime.fromtimestamp(modified).date()}\n"
-            "The date shows when the item changed. Keep settings and credentials you still need.")
+            "The date shows when the item changed. Keep settings and credentials you still need.",
+            accent="33")
     print("Quarantine lets you restore the item later. Space is freed when you delete it from quarantine.")
     quarantine(path)
     print("Use 'Manage quarantined files' from the main menu to restore or delete it.")
@@ -509,7 +556,7 @@ def browse_vault():
                     f"Estimated size: {display_size(total).strip()}{suffix}", [
         ("Restore to the original location", "restore"),
         ("Permanently delete to free space", "purge"),
-    ])
+    ], accent="33")
     if action is not None:
         finish_entry(argparse.Namespace(id=token, action=action))
 
@@ -539,9 +586,16 @@ def interactive():
         ("Manage quarantined files", browse_vault),
         ("Help and getting started", show_help),
     ]
+    cards = list(zip((label for label, _ in options), (
+        "Compare file sizes and review hidden items.",
+        "Browse tools by package manager.",
+        "See the executable your terminal uses.",
+        "Restore files or free disk space.",
+        "Learn how to scan and clean up safely.",
+    )))
     while True:
-        action = choose("Main menu", "Review disk space, installed tools, and quarantined files. "
-                        "Start with a scan to see what is taking up space.", options, back="Exit")
+        action = choose("Main menu", "Start with a scan to see what is taking up space.", options,
+                        back="Exit", cards=cards)
         if action is None:
             return
         try:
