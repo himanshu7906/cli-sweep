@@ -10,6 +10,18 @@ use std::process::Command;
 
 const MANAGERS: &[&str] = &["npm", "pipx", "brew", "cargo"];
 
+#[cfg(unix)]
+fn can_execute(path: &Path) -> bool {
+    use std::ffi::CString;
+    use std::os::unix::ffi::OsStrExt;
+
+    let Ok(path) = CString::new(path.as_os_str().as_bytes()) else {
+        return false;
+    };
+    // A NUL-terminated path is passed for a permission check only.
+    unsafe { libc::access(path.as_ptr(), libc::X_OK) == 0 }
+}
+
 fn executable_names() -> BTreeMap<String, PathBuf> {
     let mut result = BTreeMap::new();
     let extensions = env::var("PATHEXT").unwrap_or_else(|_| ".COM;.EXE;.BAT;.CMD".into());
@@ -50,11 +62,8 @@ fn executable_names() -> BTreeMap<String, PathBuf> {
                 )
             } else {
                 #[cfg(unix)]
-                {
-                    use std::os::unix::fs::PermissionsExt;
-                    if info.permissions().mode() & 0o111 == 0 {
-                        continue;
-                    }
+                if !can_execute(&path) {
+                    continue;
                 }
                 (name.to_owned(), 0)
             };
@@ -489,14 +498,27 @@ fn python_libraries() -> Result<(PathBuf, Vec<Library>)> {
     } else {
         ["python3", "python", "py"]
     };
-    let python = choices
-        .into_iter()
-        .find_map(|name| apps.get(name))
-        .ok_or("Python is not on PATH.")?;
-    Ok((
-        python.clone(),
-        serde_json::from_str(&output(python, &["-I", "-c", PYTHON_INVENTORY])?)?,
-    ))
+    let mut failures = Vec::new();
+    for name in choices {
+        let Some(python) = apps.get(name) else {
+            continue;
+        };
+        match output(python, &["-I", "-c", PYTHON_INVENTORY])
+            .and_then(|data| Ok(serde_json::from_str::<Vec<Library>>(&data)?))
+        {
+            Ok(libraries) => return Ok((python.clone(), libraries)),
+            Err(error) => failures.push(format!("{name}: {error}")),
+        }
+    }
+    if failures.is_empty() {
+        Err("Python is not on PATH.".into())
+    } else {
+        Err(format!(
+            "No usable Python interpreter on PATH. {}",
+            failures.join("; ")
+        )
+        .into())
+    }
 }
 
 fn node_libraries() -> Result<(PathBuf, Vec<Library>)> {
@@ -655,7 +677,13 @@ fn remove_library(ecosystem: &str, source: &Path, item: &Library) -> Result<()> 
                     .into(),
             );
         }
-        invoke(&executable("npm")?, &["uninstall", name], Some(&project))?;
+        // Explicit options outrank user npmrc and environment defaults; the
+        // relative prefix is resolved inside the verified project directory.
+        invoke(
+            &executable("npm")?,
+            &["uninstall", "--global=false", "--prefix", ".", name],
+            Some(&project),
+        )?;
     }
     println!("Removed {name:?}.");
     Ok(())

@@ -3,12 +3,15 @@ name: Test and build Rust CLI
 on:
   push:
   pull_request:
+  release:
+    types: [published]
 
 permissions:
   contents: read
 
 jobs:
   native:
+    if: github.event_name != 'release'
     strategy:
       fail-fast: false
       matrix:
@@ -25,6 +28,17 @@ jobs:
       - run: cargo +1.100.1 test --locked --manifest-path rust-native/Cargo.toml
       - run: cargo +1.100.1 build --locked --release --manifest-path rust-native/Cargo.toml
       - run: ./rust-native/target/release/${{ matrix.binary }} --version
+      - uses: actions/setup-python@v5
+        if: matrix.platform == 'linux-x86_64'
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v4
+        if: matrix.platform == 'linux-x86_64'
+        with:
+          node-version: "22"
+      - name: Run terminal end-to-end tests
+        if: matrix.platform == 'linux-x86_64'
+        run: python rust-native/tests/e2e_linux.py rust-native/target/release/cli-sweep
       - name: Check install and PATH on Windows
         if: runner.os == 'Windows'
         shell: pwsh
@@ -52,3 +66,49 @@ jobs:
           name: cli-sweep-${{ matrix.platform }}
           path: rust-native/target/release/${{ matrix.binary }}
           if-no-files-found: error
+
+  published-windows-installer:
+    if: github.event_name == 'release'
+    runs-on: windows-latest
+    env:
+      RELEASE_TAG: ${{ github.event.release.tag_name }}
+    steps:
+      - name: Verify and install the published Windows binary
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $sandbox = Join-Path $env:RUNNER_TEMP 'cli-sweep-published'
+          New-Item -ItemType Directory -Path $sandbox | Out-Null
+          $env:LOCALAPPDATA = Join-Path $sandbox 'appdata'
+          $env:USERPROFILE = Join-Path $sandbox 'home'
+          $base = "https://github.com/${{ github.repository }}/releases/download/$env:RELEASE_TAG"
+          $asset = 'install-cli-sweep-windows-x64.exe'
+          $installer = Join-Path $sandbox $asset
+          $sums = Join-Path $sandbox 'SHA256SUMS.txt'
+          Invoke-WebRequest "$base/$asset" -OutFile $installer
+          Invoke-WebRequest "$base/SHA256SUMS.txt" -OutFile $sums
+          $line = Get-Content -LiteralPath $sums | Where-Object { $_ -match "\s+$([regex]::Escape($asset))$" }
+          if (!$line -or (Get-FileHash -LiteralPath $installer).Hash -ne ($line -split '\s+')[0]) {
+            throw 'Released installer checksum did not match.'
+          }
+          & $installer --install-only
+          if ($LASTEXITCODE -ne 0) { throw 'Released installer failed.' }
+          $directory = Join-Path $env:LOCALAPPDATA 'Programs\CLI Sweep'
+          if (([Environment]::GetEnvironmentVariable('Path', 'User') -split ';') -notcontains $directory) {
+            throw 'Released installer did not set user PATH.'
+          }
+          $env:Path = "$directory;$env:Path"
+          $version = cli-sweep --version
+          if ($LASTEXITCODE -ne 0 -or $version -ne "cli-sweep $($env:RELEASE_TAG.TrimStart('v'))") {
+            throw "Unexpected installed version: $version"
+          }
+          $id = '0123456789abcdef0123456789abcdef'
+          $legacy = Join-Path $env:USERPROFILE ".cli-sweep-quarantine\$id"
+          New-Item -ItemType Directory -Path $legacy -Force | Out-Null
+          $original = Join-Path $env:USERPROFILE '.restore-fixture'
+          ConvertTo-Json -InputObject $original -Compress | Set-Content -LiteralPath (Join-Path $legacy 'original.json') -Encoding utf8
+          'fixture' | Set-Content -LiteralPath (Join-Path $legacy 'payload')
+          cli-sweep restore $id
+          if ($LASTEXITCODE -ne 0 -or (Get-Content -LiteralPath $original) -ne 'fixture') {
+            throw 'Released binary failed to restore a quarantined fixture.'
+          }
