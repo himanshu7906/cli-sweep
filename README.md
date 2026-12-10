@@ -5,6 +5,22 @@ locate commands, and uninstall packages. The standalone executable bundles Pytho
 
 ## Install
 
+Run the command for your platform. It downloads and verifies the installer, installs CLI Sweep for your user account, and opens the menu in an interactive terminal.
+
+**macOS and Linux (bash or zsh)**
+
+```sh
+installer="$(curl -fsSL https://github.com/himanshu7906/cli-sweep/releases/download/v0.1.0/install-release.sh)" && sh -c "$installer"
+```
+
+**Windows x64 (PowerShell)**
+
+```powershell
+& { $ErrorActionPreference = 'Stop'; $exe = Join-Path $env:TEMP ('cli-sweep-' + [guid]::NewGuid().ToString() + '.exe'); try { Invoke-WebRequest -UseBasicParsing 'https://github.com/himanshu7906/cli-sweep/releases/download/v0.1.0/install-cli-sweep-windows-x64.exe' -OutFile $exe; if ((Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash -ne '9533a4819244bdf60ebc94bfd4f681efefbca4a0bbac047403985da907dd48e9') { throw 'Installer checksum verification failed.' }; & $exe } finally { Remove-Item -LiteralPath $exe -Force -ErrorAction SilentlyContinue } }
+```
+
+### Manual download
+
 Download the terminal installer for your operating system and processor.
 From its download folder, run one command:
 
