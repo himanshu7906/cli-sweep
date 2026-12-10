@@ -1,19 +1,15 @@
-# Publish CLI Sweep on GitHub
+# Publish CLI Sweep
 
-1. Create an empty GitHub repository named `cli-sweep`. Use the repository URL in place of the example below.
-2. From this directory, commit the staged files, add the remote, and push.
-
-   ```sh
-   git add .
-   git commit -m "Initial CLI Sweep release"
-   git remote add origin https://github.com/YOUR-ACCOUNT/cli-sweep.git
-   git push -u origin main
-   ```
-
-3. In GitHub Actions, open the successful **Test and build** run and download the **cli-sweep-distributions** artifact. Unzip it to get the wheel, portable archive, and source distribution.
-4. Download the five platform-specific binary artifact ZIPs. Extract each artifact and attach its uniquely named terminal installer as a release asset. Attach the Windows EXE installer from the **cli-sweep-windows-exe-installer** artifact. You can also attach the binary ZIPs for users who prefer a portable copy.
-5. In GitHub Releases, draft a release with the tag `v0.1.0` targeting the tested commit. Attach the wheel, portable archive, and source distribution, then publish it.
-
-Tests can run locally with `python -m unittest discover -s tests`. GitHub Actions checks installation and runs the tests on Linux, macOS, and Windows before building the distributions.
-
-If you intend to allow others to modify or redistribute the project, add the license you choose before publishing.
+1. Run `cargo test --locked --manifest-path rust-native/Cargo.toml`.
+2. Build the Rust executable in release mode for Linux x86-64 and ARM64, macOS
+   Intel and Apple silicon, and Windows x64. The GitHub Actions jobs produce a
+   native build for each platform.
+3. Wrap the macOS and Linux executables with
+   `python scripts/build_installer.py PLATFORM BINARY OUTPUT_DIRECTORY`.
+   This helper runs at build time. Rename the Windows executable to
+   `install-cli-sweep-windows-x64.exe` to use it as an installer.
+4. Generate SHA-256 sums for the five installers. Update the release version in
+   `scripts/install-release.sh`, the release URLs in the README, and the SHA-256
+   for the Windows one-command installer.
+5. Attach the five installers, `SHA256SUMS.txt`, and `install-release.sh` to
+   the GitHub release for the tested commit.

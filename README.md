@@ -1,7 +1,7 @@
 # CLI Sweep
 
 CLI Sweep helps you find large hidden files, inspect common developer caches,
-locate commands, and uninstall packages. The standalone executable bundles Python. Running from source requires Python 3.9 or newer.
+locate commands, and uninstall packages. The current release is a native Rust executable. Python is needed only when you want to inspect or manage libraries in a Python environment.
 
 ## Install
 
@@ -10,13 +10,13 @@ Run the command for your platform. It downloads and verifies the installer, inst
 **macOS and Linux (bash or zsh)**
 
 ```sh
-installer="$(curl -fsSL https://github.com/himanshu7906/cli-sweep/releases/download/v0.3.1/install-release.sh)" && sh -c "$installer"
+installer="$(curl -fsSL https://github.com/himanshu7906/cli-sweep/releases/download/v0.4.0/install-release.sh)" && sh -c "$installer"
 ```
 
 **Windows x64 (PowerShell)**
 
 ```powershell
-& { $ErrorActionPreference = 'Stop'; $exe = Join-Path $env:TEMP ('cli-sweep-' + [guid]::NewGuid().ToString() + '.exe'); try { Invoke-WebRequest -UseBasicParsing 'https://github.com/himanshu7906/cli-sweep/releases/download/v0.3.1/install-cli-sweep-windows-x64.exe' -OutFile $exe; if ((Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash -ne 'de470cbd1df04e135fd0b4f49c35c58975237c32331d232d10fdb7f0f7122141') { throw 'Installer checksum verification failed.' }; & $exe --install-only; if ($LASTEXITCODE -ne 0) { throw 'CLI Sweep installation failed.' } } finally { Remove-Item -LiteralPath $exe -Force -ErrorAction SilentlyContinue }; $dir = Join-Path $env:LOCALAPPDATA 'Programs\CLI Sweep'; if (($env:Path -split ';') -notcontains $dir) { $env:Path = "$dir;$env:Path" }; & (Join-Path $dir 'cli-sweep.exe') }
+& { $ErrorActionPreference = 'Stop'; $exe = Join-Path $env:TEMP ('cli-sweep-' + [guid]::NewGuid().ToString() + '.exe'); try { Invoke-WebRequest -UseBasicParsing 'https://github.com/himanshu7906/cli-sweep/releases/download/v0.4.0/install-cli-sweep-windows-x64.exe' -OutFile $exe; if ((Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash -ne '0dcf389c6dd8d0eb77169a0c23e522669d5ef56bb5d80fe6dd5bb19290909e42') { throw 'Installer checksum verification failed.' }; & $exe --install-only; if ($LASTEXITCODE -ne 0) { throw 'CLI Sweep installation failed.' } } finally { Remove-Item -LiteralPath $exe -Force -ErrorAction SilentlyContinue }; $dir = Join-Path $env:LOCALAPPDATA 'Programs\CLI Sweep'; if (($env:Path -split ';') -notcontains $dir) { $env:Path = "$dir;$env:Path" }; & (Join-Path $dir 'cli-sweep.exe') }
 ```
 
 ### Manual download
@@ -36,35 +36,27 @@ The installer contains the executable, checks its integrity, installs it for
 your user account, and opens the menu in an interactive terminal. macOS and
 Linux install to `~/.local/bin/cli-sweep`. The Windows PowerShell command makes `cli-sweep` available in the current window and in new terminals.
 
-### Run the binary directly
+### Use the terminal dashboard
 
-Download the binary ZIP for your operating system and processor, then extract it.
+Run `cli-sweep` to open the menu, or `~/.local/bin/cli-sweep` on macOS and
+Linux if that folder is outside your PATH. Use a number to select, **N** and
+**P** to page, and **0** or **Enter** to go back. Size bars compare files with
+the largest result. Select a result to review its full path before acting.
 
-- Windows (x64) — open PowerShell in the extracted folder and run `.\cli-sweep.exe`.
-- macOS (Apple silicon or Intel) and Linux (ARM64 or x86-64) — open a terminal in the extracted folder and run `chmod +x cli-sweep && ./cli-sweep`.
+Use `cli-sweep --version` to check the installed version and `cli-sweep --help`
+to list the commands. Set `NO_COLOR=1` for plain text.
 
-To install for repeated use on macOS or Linux, run
-`mkdir -p ~/.local/bin && install -m 755 cli-sweep ~/.local/bin/cli-sweep`.
-You can then run `~/.local/bin/cli-sweep` from anywhere, or `cli-sweep` if
-`~/.local/bin` is on your PATH. On Windows, put `cli-sweep.exe` in a folder
-on your user PATH to launch it from any terminal.
+### Build from source
 
-Running without arguments opens a card-style dashboard. Start with **Find large files and caches** or choose **Help and getting started** for a walkthrough. Use a number to select, **N** or **P** to move between pages, and **0** or **Enter** to go back. Scan results show the estimated size and modification date in a table that adapts to your terminal width. Size bars compare files with the largest item in the scan. Set `NO_COLOR=1` to use the plain-text theme. Select an item to review its full path before choosing what to do.
+```sh
+cargo build --locked --release --manifest-path rust-native/Cargo.toml
+```
 
-You can still run a specific command directly, such as
-`./cli-sweep scan` on macOS/Linux or `.\cli-sweep.exe scan` on Windows.
-
-### Python alternatives
-
-Download the wheel or portable Python archive from the repository’s GitHub Releases page. From the folder containing the wheel, run the command for your platform.
-
-- Windows — `py -m pip install --user cli_sweep-0.3.1-py3-none-any.whl`
-- macOS and Linux — `pipx install ./cli_sweep-0.3.1-py3-none-any.whl` if you have pipx
-
-You can also run the portable file directly without installing. Use
-`py cli-sweep.pyz --help` on Windows or `python3 cli-sweep.pyz --help` on
-macOS and Linux. Replace `cli-sweep` in the examples with that portable command
-prefix if you choose this option. From a source checkout, use `pipx install .` or run `python -m cli_sweep --help` without installing.
+The executable is in `rust-native/target/release/`. The previous Python implementation
+remains in the tree for reference. The published v0.4.0 installers use only the Rust CLI.
+Existing quarantine items can still be listed and restored. Older Windows
+installations may still have a bundled interpreter in their install directory
+after upgrading.
 
 ## Find apps and libraries
 

@@ -1,4 +1,4 @@
-name: Test and build
+name: Test and build Rust CLI
 
 on:
   push:
@@ -8,106 +8,47 @@ permissions:
   contents: read
 
 jobs:
-  test:
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-22.04, macos-latest, windows-latest]
-        python: ["3.9", "3.14"]
-    runs-on: ${{ matrix.os }}
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: ${{ matrix.python }}
-      - run: python -m unittest discover -s tests
-      - run: python -m pip install .
-      - run: cli-sweep --help
-
-  build:
-    needs: test
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-      - run: python -m pip install build
-      - run: python -m build
-      - run: python -m zipapp cli_sweep -o dist/cli-sweep.pyz
-      - run: python dist/cli-sweep.pyz --help
-      - uses: actions/upload-artifact@v4
-        with:
-          name: cli-sweep-distributions
-          path: dist/
-          if-no-files-found: error
-
-  binaries:
-    needs: test
+  native:
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { runner: ubuntu-22.04, name: linux-x86_64, executable: cli-sweep }
-          - { runner: ubuntu-24.04-arm, name: linux-arm64, executable: cli-sweep }
-          - { runner: macos-15-intel, name: macos-x86_64, executable: cli-sweep }
-          - { runner: macos-15, name: macos-arm64, executable: cli-sweep }
-          - { runner: windows-latest, name: windows-x86_64, executable: cli-sweep.exe }
+          - { runner: ubuntu-22.04, platform: linux-x86_64, binary: cli-sweep }
+          - { runner: ubuntu-24.04-arm, platform: linux-arm64, binary: cli-sweep }
+          - { runner: macos-15-intel, platform: macos-x86_64, binary: cli-sweep }
+          - { runner: macos-15, platform: macos-arm64, binary: cli-sweep }
+          - { runner: windows-latest, platform: windows-x64, binary: cli-sweep.exe }
     runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-      - run: python -m pip install pyinstaller==6.19.0
-      - run: python -m PyInstaller --onefile --name cli-sweep cli_sweep/__main__.py
-      - run: ./dist/${{ matrix.executable }} --help
-      - run: python scripts/build_installer.py "${{ matrix.name }}" "dist/${{ matrix.executable }}" dist
-      - uses: actions/upload-artifact@v4
-        with:
-          name: cli-sweep-${{ matrix.name }}
-          path: |
-            dist/${{ matrix.executable }}
-            dist/install-cli-sweep-*
-          if-no-files-found: error
-
-  windows-installer:
-    needs: test
-    runs-on: windows-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-      - uses: actions/setup-go@v5
-        with:
-          go-version: "1.25.x"
-          cache: false
-      - name: Bundle Windows Python
+      - run: rustup toolchain install 1.100.1 --profile minimal
+      - run: cargo +1.100.1 test --locked --manifest-path rust-native/Cargo.toml
+      - run: cargo +1.100.1 build --locked --release --manifest-path rust-native/Cargo.toml
+      - run: ./rust-native/target/release/${{ matrix.binary }} --version
+      - name: Check install and PATH on Windows
+        if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          $archive = Join-Path $env:RUNNER_TEMP "python-embed.zip"
-          Invoke-WebRequest "https://www.python.org/ftp/python/3.14.6/python-3.14.6-embed-amd64.zip" -OutFile $archive
-          python scripts/windows/build_payload.py $archive
-      - name: Build and smoke-test the installer
-        shell: pwsh
-        run: |
-          New-Item -ItemType Directory -Force dist | Out-Null
-          go build -trimpath -ldflags "-s -w" -o dist/install-cli-sweep-windows-x64.exe scripts/windows/main.go
-          $env:LOCALAPPDATA = Join-Path $env:RUNNER_TEMP "cli-sweep-install-test"
-          $dir = Join-Path $env:LOCALAPPDATA "Programs\CLI Sweep"
-          .\dist\install-cli-sweep-windows-x64.exe --install-only
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          .\dist\install-cli-sweep-windows-x64.exe --install-only
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          $entries = @([Environment]::GetEnvironmentVariable('Path', 'User') -split ';' | Where-Object { $_ -eq $dir })
-          if ($entries.Count -ne 1) { throw 'Expected exactly one CLI Sweep entry in user PATH.' }
-          if (($env:Path -split ';') -notcontains $dir) { $env:Path = "$dir;$env:Path" }
-          if ((Get-Command cli-sweep -ErrorAction Stop).Source -ne (Join-Path $dir 'cli-sweep.exe')) { throw 'CLI Sweep did not resolve to the installed launcher.' }
-          cli-sweep --help
+          $ErrorActionPreference = 'Stop'
+          $env:LOCALAPPDATA = Join-Path $env:RUNNER_TEMP 'cli-sweep-native-install-test'
+          $directory = Join-Path $env:LOCALAPPDATA 'Programs\CLI Sweep'
+          $installer = '.\rust-native\target\release\cli-sweep.exe'
+          1..2 | ForEach-Object {
+            & $installer --install-only
+            if ($LASTEXITCODE -ne 0) { throw 'Installation failed.' }
+          }
+          $registered = [Environment]::GetEnvironmentVariable('Path', 'User') -split ';'
+          if (@($registered | Where-Object { $_ -eq $directory }).Count -ne 1) {
+            throw 'Expected one CLI Sweep user PATH entry.'
+          }
+          $env:Path = "$directory;$env:Path"
+          if ((Get-Command cli-sweep).Source -ne (Join-Path $directory 'cli-sweep.exe')) {
+            throw 'cli-sweep did not resolve to the installed executable.'
+          }
+          cli-sweep --version
           exit $LASTEXITCODE
       - uses: actions/upload-artifact@v4
         with:
-          name: cli-sweep-windows-exe-installer
-          path: dist/install-cli-sweep-windows-x64.exe
+          name: cli-sweep-${{ matrix.platform }}
+          path: rust-native/target/release/${{ matrix.binary }}
           if-no-files-found: error
