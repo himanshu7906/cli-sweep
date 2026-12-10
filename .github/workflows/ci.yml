@@ -95,9 +95,16 @@ jobs:
           New-Item -ItemType Directory -Force dist | Out-Null
           go build -trimpath -ldflags "-s -w" -o dist/install-cli-sweep-windows-x64.exe scripts/windows/main.go
           $env:LOCALAPPDATA = Join-Path $env:RUNNER_TEMP "cli-sweep-install-test"
-          .\dist\install-cli-sweep-windows-x64.exe --help
+          $dir = Join-Path $env:LOCALAPPDATA "Programs\CLI Sweep"
+          .\dist\install-cli-sweep-windows-x64.exe --install-only
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          & (Join-Path $env:LOCALAPPDATA "Programs\CLI Sweep\cli-sweep.exe") --help
+          .\dist\install-cli-sweep-windows-x64.exe --install-only
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $entries = @([Environment]::GetEnvironmentVariable('Path', 'User') -split ';' | Where-Object { $_ -eq $dir })
+          if ($entries.Count -ne 1) { throw 'Expected exactly one CLI Sweep entry in user PATH.' }
+          if (($env:Path -split ';') -notcontains $dir) { $env:Path = "$dir;$env:Path" }
+          if ((Get-Command cli-sweep -ErrorAction Stop).Source -ne (Join-Path $dir 'cli-sweep.exe')) { throw 'CLI Sweep did not resolve to the installed launcher.' }
+          cli-sweep --help
           exit $LASTEXITCODE
       - uses: actions/upload-artifact@v4
         with:

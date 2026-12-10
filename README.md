@@ -10,13 +10,13 @@ Run the command for your platform. It downloads and verifies the installer, inst
 **macOS and Linux (bash or zsh)**
 
 ```sh
-installer="$(curl -fsSL https://github.com/himanshu7906/cli-sweep/releases/download/v0.2.1/install-release.sh)" && sh -c "$installer"
+installer="$(curl -fsSL https://github.com/himanshu7906/cli-sweep/releases/download/v0.2.2/install-release.sh)" && sh -c "$installer"
 ```
 
 **Windows x64 (PowerShell)**
 
 ```powershell
-& { $ErrorActionPreference = 'Stop'; $exe = Join-Path $env:TEMP ('cli-sweep-' + [guid]::NewGuid().ToString() + '.exe'); try { Invoke-WebRequest -UseBasicParsing 'https://github.com/himanshu7906/cli-sweep/releases/download/v0.2.1/install-cli-sweep-windows-x64.exe' -OutFile $exe; if ((Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash -ne '8377d1eb2ee06d4cc4b3f7a1297cfdec3d6ba1a8f54c33dd1c765085cf99336d') { throw 'Installer checksum verification failed.' }; & $exe } finally { Remove-Item -LiteralPath $exe -Force -ErrorAction SilentlyContinue } }
+& { $ErrorActionPreference = 'Stop'; $exe = Join-Path $env:TEMP ('cli-sweep-' + [guid]::NewGuid().ToString() + '.exe'); try { Invoke-WebRequest -UseBasicParsing 'https://github.com/himanshu7906/cli-sweep/releases/download/v0.2.2/install-cli-sweep-windows-x64.exe' -OutFile $exe; if ((Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash -ne 'd62b4802bd78d0353c3094e0c21dca72b99edfd2b837df6a4f47c923f8aeba86') { throw 'Installer checksum verification failed.' }; & $exe --install-only; if ($LASTEXITCODE -ne 0) { throw 'CLI Sweep installation failed.' } } finally { Remove-Item -LiteralPath $exe -Force -ErrorAction SilentlyContinue }; $dir = Join-Path $env:LOCALAPPDATA 'Programs\CLI Sweep'; if (($env:Path -split ';') -notcontains $dir) { $env:Path = "$dir;$env:Path" }; & (Join-Path $dir 'cli-sweep.exe') }
 ```
 
 ### Manual download
@@ -34,8 +34,7 @@ From its download folder, run one command:
 
 The installer contains the executable, checks its integrity, installs it for
 your user account, and opens the menu in an interactive terminal. macOS and
-Linux install to `~/.local/bin/cli-sweep`. Windows adds the install folder
-to your user PATH for new terminals.
+Linux install to `~/.local/bin/cli-sweep`. The Windows PowerShell command makes `cli-sweep` available in the current window and in new terminals.
 
 ### Run the binary directly
 
@@ -59,8 +58,8 @@ You can still run a specific command directly, such as
 
 Download the wheel or portable Python archive from the repository’s GitHub Releases page. From the folder containing the wheel, run the command for your platform.
 
-- Windows — `py -m pip install --user cli_sweep-0.2.1-py3-none-any.whl`
-- macOS and Linux — `pipx install ./cli_sweep-0.2.1-py3-none-any.whl` if you have pipx
+- Windows — `py -m pip install --user cli_sweep-0.2.2-py3-none-any.whl`
+- macOS and Linux — `pipx install ./cli_sweep-0.2.2-py3-none-any.whl` if you have pipx
 
 You can also run the portable file directly without installing. Use
 `py cli-sweep.pyz --help` on Windows or `python3 cli-sweep.pyz --help` on

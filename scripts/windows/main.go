@@ -12,6 +12,8 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
+	"unsafe"
 )
 
 //go:embed runtime.zip
@@ -121,6 +123,14 @@ try {
 	if output, err := command.CombinedOutput(); err != nil {
 		return fmt.Errorf("could not update user PATH: %w\n%s", err, output)
 	}
+	// Tell Explorer to refresh its environment for newly opened terminals.
+	const hwndBroadcast, wmSettingChange, smtoAbortIfHung = 0xffff, 0x001a, 0x0002
+	environment, err := syscall.UTF16PtrFromString("Environment")
+	if err != nil {
+		return err
+	}
+	notify := syscall.NewLazyDLL("user32.dll").NewProc("SendMessageTimeoutW")
+	notify.Call(hwndBroadcast, wmSettingChange, 0, uintptr(unsafe.Pointer(environment)), smtoAbortIfHung, 1000, 0)
 	return nil
 }
 
@@ -150,9 +160,12 @@ func run() error {
 		}
 		fmt.Printf("Installed %s\n", target)
 		if err := updateUserPath(root); err != nil {
-			fmt.Fprintln(os.Stderr, err)
+			return err
 		}
-		fmt.Printf("To reopen, run this in PowerShell:\n& '%s'\n", strings.ReplaceAll(target, "'", "''"))
+		fmt.Println("To reopen, run cli-sweep in a new PowerShell window.")
+		if len(os.Args) == 2 && os.Args[1] == "--install-only" {
+			return nil
+		}
 	}
 	command := runtimeCommand(runtime, os.Args[1:]...)
 	command.Stdin, command.Stdout, command.Stderr = os.Stdin, os.Stdout, os.Stderr
