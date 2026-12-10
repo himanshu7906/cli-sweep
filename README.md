@@ -10,13 +10,13 @@ Run the command for your platform. It downloads and verifies the installer, inst
 **macOS and Linux (bash or zsh)**
 
 ```sh
-installer="$(curl -fsSL https://github.com/himanshu7906/cli-sweep/releases/download/v0.3.0/install-release.sh)" && sh -c "$installer"
+installer="$(curl -fsSL https://github.com/himanshu7906/cli-sweep/releases/download/v0.3.1/install-release.sh)" && sh -c "$installer"
 ```
 
 **Windows x64 (PowerShell)**
 
 ```powershell
-& { $ErrorActionPreference = 'Stop'; $exe = Join-Path $env:TEMP ('cli-sweep-' + [guid]::NewGuid().ToString() + '.exe'); try { Invoke-WebRequest -UseBasicParsing 'https://github.com/himanshu7906/cli-sweep/releases/download/v0.3.0/install-cli-sweep-windows-x64.exe' -OutFile $exe; if ((Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash -ne '495305c77c4f28c42bf50a218f826338924f01838aa93998ebfc0007556bc4c7') { throw 'Installer checksum verification failed.' }; & $exe --install-only; if ($LASTEXITCODE -ne 0) { throw 'CLI Sweep installation failed.' } } finally { Remove-Item -LiteralPath $exe -Force -ErrorAction SilentlyContinue }; $dir = Join-Path $env:LOCALAPPDATA 'Programs\CLI Sweep'; if (($env:Path -split ';') -notcontains $dir) { $env:Path = "$dir;$env:Path" }; & (Join-Path $dir 'cli-sweep.exe') }
+& { $ErrorActionPreference = 'Stop'; $exe = Join-Path $env:TEMP ('cli-sweep-' + [guid]::NewGuid().ToString() + '.exe'); try { Invoke-WebRequest -UseBasicParsing 'https://github.com/himanshu7906/cli-sweep/releases/download/v0.3.1/install-cli-sweep-windows-x64.exe' -OutFile $exe; if ((Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash -ne 'de470cbd1df04e135fd0b4f49c35c58975237c32331d232d10fdb7f0f7122141') { throw 'Installer checksum verification failed.' }; & $exe --install-only; if ($LASTEXITCODE -ne 0) { throw 'CLI Sweep installation failed.' } } finally { Remove-Item -LiteralPath $exe -Force -ErrorAction SilentlyContinue }; $dir = Join-Path $env:LOCALAPPDATA 'Programs\CLI Sweep'; if (($env:Path -split ';') -notcontains $dir) { $env:Path = "$dir;$env:Path" }; & (Join-Path $dir 'cli-sweep.exe') }
 ```
 
 ### Manual download
@@ -58,8 +58,8 @@ You can still run a specific command directly, such as
 
 Download the wheel or portable Python archive from the repository’s GitHub Releases page. From the folder containing the wheel, run the command for your platform.
 
-- Windows — `py -m pip install --user cli_sweep-0.3.0-py3-none-any.whl`
-- macOS and Linux — `pipx install ./cli_sweep-0.3.0-py3-none-any.whl` if you have pipx
+- Windows — `py -m pip install --user cli_sweep-0.3.1-py3-none-any.whl`
+- macOS and Linux — `pipx install ./cli_sweep-0.3.1-py3-none-any.whl` if you have pipx
 
 You can also run the portable file directly without installing. Use
 `py cli-sweep.pyz --help` on Windows or `python3 cli-sweep.pyz --help` on
@@ -83,6 +83,18 @@ or PowerShell history. A saved launch without a timestamp is shown as **Seen
 (date unknown)**. A library lists the history of any command it declares.
 Library imports are not recorded, and missing history does not establish that
 an app or library is unused.
+
+### Remove an app or library
+
+Select an item to open its detail screen. For a standalone executable in
+`~/bin` or `~/.local/bin`, choose **Move this standalone executable to
+quarantine**. Managed executables can be removed through their package manager.
+
+For libraries, select **Review uninstall with pip** or **Review uninstall with
+npm**. CLI Sweep checks pip metadata and the install location before removing
+a Python library from a user installation or virtual environment. npm removal
+is limited to libraries declared in the current project's package.json and
+updates the project's dependency files. Both actions need confirmation.
 
 ## Find what is taking up space
 

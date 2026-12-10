@@ -126,5 +126,32 @@ class InventoryTests(unittest.TestCase):
         self.assertEqual(items, [("@example/lib", "1.2.3", str(folder), ("example",))])
 
 
+class InventoryRemovalTests(unittest.TestCase):
+    def test_npm_remove_requires_direct_dependency(self):
+        with tempfile.TemporaryDirectory() as root:
+            project = Path(root).resolve()
+            modules = project / "node_modules"
+            library = modules / "example"
+            library.mkdir(parents=True)
+            item = ("example", "1.0", str(library), ())
+            manifest = project / "package.json"
+            manifest.write_text('{"dependencies":{"example":"1.0"}}', encoding="utf-8")
+            self.assertEqual(app.npm_project_removal(modules, item), project)
+            manifest.write_text('{"dependencies":{"parent":"1.0"}}', encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "not declared directly"):
+                app.npm_project_removal(modules, item)
+
+    def test_personal_app_is_separate_from_managed_locations(self):
+        with tempfile.TemporaryDirectory() as root, patch.object(app, "HOME", Path(root).resolve()):
+            personal = app.HOME / "bin" / "example"
+            personal.parent.mkdir()
+            personal.touch()
+            managed = app.HOME / "managed" / "example"
+            managed.parent.mkdir()
+            managed.touch()
+            self.assertTrue(app.personal_executable(personal))
+            self.assertFalse(app.personal_executable(managed))
+
+
 if __name__ == "__main__":
     unittest.main()

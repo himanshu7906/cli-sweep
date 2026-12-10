@@ -242,12 +242,12 @@ def finish_entry(args):
     entry.rmdir()
 
 
-def run_manager(manager, *args, capture=True):
+def run_manager(manager, *args, capture=True, cwd=None):
     executable = shutil.which(manager)
     if not executable:
         raise ValueError(f"{manager} is not on PATH.")
     return subprocess.run(
-        [executable, *args], check=True, text=True, capture_output=capture,
+        [executable, *args], check=True, text=True, capture_output=capture, cwd=cwd,
         encoding="utf-8", errors="replace", timeout=30 if capture else None,
     ).stdout
 
@@ -551,6 +551,94 @@ def list_libraries(args):
     print("Library imports are not recorded. Related CLI history only covers command names.")
 
 
+def personal_executable(path):
+    """Recognize regular executables in personal bin directories."""
+    path = Path(path)
+    if path.parent not in (HOME / "bin", HOME / ".local" / "bin"):
+        return False
+    try:
+        return safe_path(path).is_file()
+    except (OSError, ValueError):
+        return False
+
+
+def npm_project_removal(modules, item):
+    name, _, location, _ = item
+    original = Path(modules).absolute()
+    modules = original.resolve()
+    if modules != original:
+        raise ValueError("Open the project at its original location to remove its libraries.")
+    project = modules.parent
+    if not PACKAGE.fullmatch(name) or Path(location).resolve() != modules.joinpath(*name.split("/")):
+        raise ValueError("This library is linked or its install location could not be verified.")
+    manifest = json.loads((project / "package.json").read_text(encoding="utf-8-sig"))
+    sections = ("dependencies", "devDependencies", "optionalDependencies", "peerDependencies")
+    if not any(name in (manifest.get(section) or {}) for section in sections):
+        raise ValueError("This library is not declared directly in the project's package.json. "
+                         "Use its parent dependency to manage it.")
+    return project
+
+
+PYTHON_REMOVE_CHECK = """
+import importlib.metadata as metadata
+import json
+import os
+import site
+import sys
+from pathlib import Path
+
+sys.path = [path for path in sys.path if path]
+name, version, location = sys.argv[1:]
+dist = metadata.distribution(name)
+path = Path(dist.locate_file('')).resolve()
+prefix = Path(sys.prefix).resolve()
+home = Path.home().resolve()
+user = Path(site.getusersitepackages()).resolve()
+private = path.is_relative_to(user) or (sys.prefix != sys.base_prefix and path.is_relative_to(prefix))
+private = private or (path.is_relative_to(home) and path.is_relative_to(prefix) and os.access(path, os.W_OK))
+print(json.dumps(private and path == Path(location).resolve()
+                 and dist.version == version
+                 and (dist.read_text("INSTALLER") or "").strip() == "pip"
+                 and dist.read_text("RECORD") is not None))
+"""
+
+PIP_ENTRY = "import runpy,sys; sys.path = [p for p in sys.path if p]; runpy.run_module('pip', run_name='__main__')"
+
+
+def check_python_removal(python, item):
+    name, version, location, _ = item
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", name):
+        raise ValueError("This Python library has an invalid distribution name.")
+    result = subprocess.run([python, "-E", "-c", PYTHON_REMOVE_CHECK, name, version, location],
+                            check=True, capture_output=True, encoding="utf-8", timeout=20)
+    if not json.loads(result.stdout):
+        raise ValueError("Only a verified pip-managed library in your user installation or virtual environment "
+                         "can be removed here. Use the tool that installed this library.")
+
+
+def remove_library(loader, source, item):
+    name, version, location, _ = item
+    if loader is python_libraries:
+        check_python_removal(source, item)
+        confirm(f"Uninstall Python library {name!r} ({version}) from {location!r} with pip? "
+                "Other tools may depend on it.")
+        check_python_removal(source, item)
+        subprocess.run([source, "-E", "-c", PIP_ENTRY, "uninstall", "--yes", name], check=True)
+    else:
+        project = npm_project_removal(source, item)
+        _, current = node_libraries()
+        if item not in current:
+            raise ValueError("The selected library changed. Review the new inventory before removing it.")
+        confirm(f"Uninstall npm library {name!r} ({version}) from {str(project)!r}? "
+                "npm will update project dependencies and the lockfile.")
+        npm_project_removal(source, item)
+        _, current = node_libraries()
+        if item not in current:
+            raise ValueError("The selected library changed. Review the new inventory before removing it.")
+        run_manager("npm", "uninstall", name, capture=False, cwd=project)
+    print(f"Removal command completed for {name!r}.")
+
+
 def browse_apps():
     query = input("Filter CLI apps by name, or press Enter to show all: ").strip()
     entries = app_entries(query)
@@ -562,8 +650,21 @@ def browse_apps():
     ])
     if selected:
         name, path, usage = selected
-        heading("CLI app details", f"Command: {name!r}\nExecutable: {path!r}\nLast recorded launch: {usage}\n"
-                "History matches the command name. It cannot identify aliases or verify which executable ran.")
+        options = [("Find the package in its package manager", "managed")]
+        can_quarantine = personal_executable(path)
+        if can_quarantine:
+            options.insert(0, ("Move this standalone executable to quarantine", "quarantine"))
+        description = (f"Command: {name!r}\nExecutable: {path!r}\nLast recorded launch: {usage}\n"
+                       "History matches the command name. It cannot verify which executable ran.")
+        if not can_quarantine:
+            description += "\nFor executables outside your personal bin folders, use the installer or package manager that owns the app."
+        action = choose("CLI app details", description, options, accent="33")
+        if action == "quarantine":
+            if not personal_executable(path):
+                raise ValueError("This executable is no longer eligible for quarantine.")
+            quarantine(path)
+        elif action == "managed":
+            browse_packages()
 
 
 def browse_libraries():
@@ -586,9 +687,15 @@ def browse_libraries():
     if selected:
         name, version, path, scripts = selected
         commands = ", ".join(repr(script) for script in scripts) or "None declared"
-        heading("Library details", f"Package: {name!r}  Version: {version!r}\nLocation: {path!r}\n"
-                f"CLI commands: {commands}\nRelated CLI history: {related_usage(scripts, records)}\n"
-                "Library imports are not recorded.")
+        manager = "pip" if loader is python_libraries else "npm"
+        description = (f"Package: {name!r}  Version: {version!r}\nLocation: {path!r}\n"
+                       f"CLI commands: {commands}\nRelated CLI history: {related_usage(scripts, records)}\n"
+                       "Library imports are not recorded. Uninstalled libraries cannot be restored through quarantine.")
+        action = choose("Library details", description, [
+            (f"Review uninstall with {manager}", "uninstall"),
+        ], accent="33")
+        if action == "uninstall":
+            remove_library(loader, source, selected)
 
 
 def terminal_width():
