@@ -10,13 +10,13 @@ Run the command for your platform. It downloads and verifies the installer, inst
 **macOS and Linux (bash or zsh)**
 
 ```sh
-installer="$(curl -fsSL https://github.com/himanshu7906/cli-sweep/releases/download/v0.4.0/install-release.sh)" && sh -c "$installer"
+installer="$(curl -fsSL https://github.com/himanshu7906/cli-sweep/releases/download/v0.4.1/install-release.sh)" && sh -c "$installer"
 ```
 
 **Windows x64 (PowerShell)**
 
 ```powershell
-& { $ErrorActionPreference = 'Stop'; $exe = Join-Path $env:TEMP ('cli-sweep-' + [guid]::NewGuid().ToString() + '.exe'); try { Invoke-WebRequest -UseBasicParsing 'https://github.com/himanshu7906/cli-sweep/releases/download/v0.4.0/install-cli-sweep-windows-x64.exe' -OutFile $exe; if ((Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash -ne '0dcf389c6dd8d0eb77169a0c23e522669d5ef56bb5d80fe6dd5bb19290909e42') { throw 'Installer checksum verification failed.' }; & $exe --install-only; if ($LASTEXITCODE -ne 0) { throw 'CLI Sweep installation failed.' } } finally { Remove-Item -LiteralPath $exe -Force -ErrorAction SilentlyContinue }; $dir = Join-Path $env:LOCALAPPDATA 'Programs\CLI Sweep'; if (($env:Path -split ';') -notcontains $dir) { $env:Path = "$dir;$env:Path" }; & (Join-Path $dir 'cli-sweep.exe') }
+& { $ErrorActionPreference = 'Stop'; $exe = Join-Path $env:TEMP ('cli-sweep-' + [guid]::NewGuid().ToString() + '.exe'); try { Invoke-WebRequest -UseBasicParsing 'https://github.com/himanshu7906/cli-sweep/releases/download/v0.4.1/install-cli-sweep-windows-x64.exe' -OutFile $exe; if ((Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash -ne 'd634431bd7769cf2cac7427de7e8fe1d8caca8938fbea00cb83ca97807cff518') { throw 'Installer checksum verification failed.' }; & $exe --install-only; if ($LASTEXITCODE -ne 0) { throw 'CLI Sweep installation failed.' } } finally { Remove-Item -LiteralPath $exe -Force -ErrorAction SilentlyContinue }; $dir = Join-Path $env:LOCALAPPDATA 'Programs\CLI Sweep'; if (($env:Path -split ';') -notcontains $dir) { $env:Path = "$dir;$env:Path" }; & (Join-Path $dir 'cli-sweep.exe') }
 ```
 
 ### Manual download
@@ -53,7 +53,7 @@ cargo build --locked --release --manifest-path rust-native/Cargo.toml
 ```
 
 The executable is in `rust-native/target/release/`. The previous Python implementation
-remains in the tree for reference. The published v0.4.0 installers use only the Rust CLI.
+remains in the tree for reference. The published v0.4.1 installers use only the Rust CLI.
 Existing quarantine items can still be listed and restored. Older Windows
 installations may still have a bundled interpreter in their install directory
 after upgrading.
@@ -87,6 +87,16 @@ npm**. CLI Sweep checks pip metadata and the install location before removing
 a Python library from a user installation or virtual environment. npm removal
 is limited to libraries declared in the current project's package.json and
 updates the project's dependency files. Both actions need confirmation.
+
+## Delete files from a scan
+
+In the terminal menu, choose **Find large files and caches**, run a scan, and
+select an item by number. Choose **Delete and free space** to remove it
+permanently, or **Move to quarantine** to keep the option to restore it.
+
+From an interactive terminal you can also run `cli-sweep delete PATH` for a
+hidden item under your home folder, or `cli-sweep clean-cache NAME --delete`
+for a known cache.
 
 ## Find what is taking up space
 

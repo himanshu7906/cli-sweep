@@ -46,3 +46,18 @@ fn restores_legacy_quarantine_without_overwriting_existing_file() {
     assert!(!staged.exists());
     fs::remove_dir_all(&root).unwrap();
 }
+
+#[test]
+fn direct_delete_needs_a_terminal_and_leaves_files_intact() {
+    let root = std::env::temp_dir().join(format!("cli-sweep-test-{}", uuid::Uuid::new_v4()));
+    fs::create_dir_all(&root).unwrap();
+    let root = dunce::canonicalize(root).unwrap();
+    let hidden = root.join(".keep");
+    fs::write(&hidden, "keep this").unwrap();
+    let denied = run(&root, &["delete", hidden.to_str().unwrap()]);
+    assert!(!denied.status.success());
+    assert!(String::from_utf8_lossy(&denied.stderr).contains("interactive terminal"));
+    assert_eq!(fs::read_to_string(&hidden).unwrap(), "keep this");
+    assert!(!root.join(".cli-sweep-quarantine").exists());
+    fs::remove_dir_all(&root).unwrap();
+}

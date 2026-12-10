@@ -154,6 +154,7 @@ pub fn show(kind: &str, root: Option<&Path>, limit: usize) -> Result<()> {
         println!("No matching items.");
     }
     println!("Directory sizes are estimates. Hidden folders and cache totals can overlap.");
+    println!("Open the CLI Sweep menu to select a result and see its delete options.");
     Ok(())
 }
 

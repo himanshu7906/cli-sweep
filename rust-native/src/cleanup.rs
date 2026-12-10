@@ -75,51 +75,95 @@ fn lock_vault(root: &Path) -> Result<File> {
     Ok(file)
 }
 
-pub fn quarantine(path: &Path, hidden_only: bool) -> Result<()> {
-    let base = home()?;
-    let path = inside_home(&base, path)?;
-    let root = vault(&base)?;
-    if path.starts_with(&root) || root.starts_with(&path) {
+fn removable(base: &Path, root: &Path, path: &Path, hidden_only: bool) -> Result<PathBuf> {
+    let path = inside_home(base, path)?;
+    if path.starts_with(root) || root.starts_with(&path) {
         return Err("Use the quarantine menu for this path.".into());
     }
     let info = fs::symlink_metadata(&path)?;
     if !(info.is_file() || info.is_dir()) || (hidden_only && !scan::hidden(&path, &info)) {
-        return Err("Choose a hidden regular file or directory.".into());
+        return Err("Choose an eligible regular file or directory.".into());
     }
-    if !confirm(&format!("Move {path:?} to quarantine? You can restore it later. This does not free disk space yet."), "yes")? {
+    Ok(path)
+}
+
+pub fn quarantine(path: &Path, hidden_only: bool) -> Result<()> {
+    remove(path, hidden_only, false)
+}
+
+pub fn delete(path: &Path, hidden_only: bool) -> Result<()> {
+    remove(path, hidden_only, true)
+}
+
+fn remove(path: &Path, hidden_only: bool, permanent: bool) -> Result<()> {
+    let base = home()?;
+    let root = vault(&base)?;
+    let path = removable(&base, &root, path, hidden_only)?;
+    let (message, word) = if permanent {
+        (
+            format!("Permanently delete {path:?}? This cannot be restored."),
+            "delete",
+        )
+    } else {
+        (format!("Move {path:?} to quarantine? You can restore it later. This does not free disk space yet."), "yes")
+    };
+    if !confirm(&message, word)? {
         return Ok(());
     }
-    inside_home(&base, &path)?;
     match private_directory(&root) {
         Ok(()) => {}
         Err(error) if error.kind() == io::ErrorKind::AlreadyExists && root.is_dir() => {}
         Err(error) => return Err(error.into()),
     }
     let _guard = lock_vault(&root)?;
+    let path = removable(&base, &root, &path, hidden_only)?;
     let id = uuid::Uuid::new_v4().simple().to_string();
     let entry = root.join(&id);
     let original = path.to_str().ok_or("This path is not valid UTF-8.")?;
     let metadata = serde_json::to_vec(original)?;
     private_directory(&entry)?;
     let record = entry.join("original.json");
-    if let Err(error) =
-        fs::write(&record, metadata).and_then(|()| fs::rename(&path, entry.join("payload")))
-    {
+    let payload = entry.join("payload");
+    if let Err(error) = fs::write(&record, metadata).and_then(|()| fs::rename(&path, &payload)) {
         let _ = fs::remove_file(record);
         let _ = fs::remove_dir(&entry);
         return Err(format!("Could not move {path:?} to quarantine: {error}").into());
     }
-    println!("Quarantined as {id}. Use Manage quarantined files to restore or delete it.");
+    if permanent {
+        if let Err(error) = purge_payload(&payload) {
+            return Err(format!(
+                "Deletion stopped: {error}. Check quarantine entry {id:?} for any remaining files."
+            )
+            .into());
+        }
+        clear_record(&entry)?;
+        println!("Permanently deleted {path:?}.");
+    } else {
+        println!("Quarantined as {id}. Use Manage quarantined files to restore or delete it.");
+    }
     Ok(())
 }
 
-pub fn cache(name: &str) -> Result<()> {
+fn purge_payload(payload: &Path) -> io::Result<()> {
+    if fs::symlink_metadata(payload)?.is_dir() {
+        fs::remove_dir_all(payload)
+    } else {
+        fs::remove_file(payload)
+    }
+}
+
+fn clear_record(directory: &Path) -> io::Result<()> {
+    fs::remove_file(directory.join("original.json"))?;
+    fs::remove_dir(directory)
+}
+
+pub fn cache(name: &str, permanent: bool) -> Result<()> {
     let relative = scan::caches()
         .iter()
         .find(|(label, _)| *label == name)
         .map(|(_, relative)| *relative)
         .ok_or("Unknown cache. Run scan --kind cache to see available caches.")?;
-    quarantine(&home()?.join(relative), false)
+    remove(&home()?.join(relative), false, permanent)
 }
 
 fn valid_id(id: &str) -> bool {
@@ -191,11 +235,7 @@ pub fn finish(id: &str, purge: bool) -> Result<()> {
         return Err("The quarantine record changed. Review the updated entry.".into());
     }
     if purge {
-        if payload.is_dir() {
-            fs::remove_dir_all(&payload)?;
-        } else {
-            fs::remove_file(&payload)?;
-        }
+        purge_payload(&payload)?;
         println!("Permanently deleted {target:?}.");
     } else {
         let target = inside_home(&base, &target)?;
@@ -214,10 +254,7 @@ pub fn finish(id: &str, purge: bool) -> Result<()> {
         })?;
         println!("Restored {target:?}.");
     }
-    let directory = root.join(id);
-    fs::remove_file(directory.join("original.json"))?;
-    fs::remove_dir(directory)?;
-    Ok(())
+    Ok(clear_record(&root.join(id))?)
 }
 
 #[cfg(unix)]

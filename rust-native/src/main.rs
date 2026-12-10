@@ -253,7 +253,7 @@ fn browse_files() -> Result<()> {
     let largest = items.first().map_or(0, |item| item.bytes);
     if let Some(item) = choose(
         "Scan results",
-        "Size bars compare each item with the largest result.",
+        "Select an item by number to quarantine or delete it. Size bars compare it with the largest result.",
         &items,
         |item| {
             let filled = if largest == 0 {
@@ -278,15 +278,11 @@ fn browse_files() -> Result<()> {
             display_size(item.bytes),
             item.date
         );
-        if choose(
-            "Review file",
-            &description,
-            &["Move to quarantine"],
-            |text| (*text).into(),
-        )?
-        .is_some()
-        {
-            cleanup::quarantine(&item.path, *kind != "cache")?;
+        let actions = ["Move to quarantine (can be restored)", "Delete and free space (permanent)"];
+        match choose("File actions", &description, &actions, |text| (*text).to_owned())? {
+            Some(action) if *action == actions[0] => cleanup::quarantine(&item.path, *kind != "cache")?,
+            Some(_) => cleanup::delete(&item.path, *kind != "cache")?,
+            None => {}
         }
     }
     Ok(())
@@ -413,8 +409,8 @@ fn help() {
            packages [MANAGER]                List npm, pipx, Homebrew, or Cargo packages\n\
            libraries python|npm [FILTER]    List installed libraries\n\
            uninstall MANAGER NAME [--kind formula|cask]\n\
-           clean-cache CACHE                 Move a known cache to quarantine\n\
-           quarantine PATH                   Move a hidden file or folder to quarantine\n\
+           clean-cache CACHE [--delete]      Quarantine or permanently delete a known cache\n\
+           quarantine PATH                   Move a hidden file or folder to quarantine\n\n           delete PATH                       Permanently delete a hidden file or folder\n\
            staged                            List items in quarantine\n\
            restore ID                        Restore a quarantined item\n\
            purge ID                          Permanently delete a quarantined item\n\
@@ -469,7 +465,11 @@ fn run() -> Result<()> {
         [arg, manager, name, flag, kind] if arg == "uninstall" && flag == "--kind" => {
             inventory::uninstall(manager, name, Some(kind))
         }
-        [arg, name] if arg == "clean-cache" => cleanup::cache(name),
+        [arg, name] if arg == "clean-cache" => cleanup::cache(name, false),
+        [arg, name, flag] if arg == "clean-cache" && flag == "--delete" => {
+            cleanup::cache(name, true)
+        }
+        [arg, path] if arg == "delete" => cleanup::delete(Path::new(path), true),
         [arg, path] if arg == "quarantine" => cleanup::quarantine(Path::new(path), true),
         [arg] if arg == "staged" => {
             let items = cleanup::staged()?;
