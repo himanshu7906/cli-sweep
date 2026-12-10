@@ -10,13 +10,13 @@ Run the command for your platform. It downloads and verifies the installer, inst
 **macOS and Linux (bash or zsh)**
 
 ```sh
-installer="$(curl -fsSL https://github.com/himanshu7906/cli-sweep/releases/download/v0.1.0/install-release.sh)" && sh -c "$installer"
+installer="$(curl -fsSL https://github.com/himanshu7906/cli-sweep/releases/download/v0.2.0/install-release.sh)" && sh -c "$installer"
 ```
 
 **Windows x64 (PowerShell)**
 
 ```powershell
-& { $ErrorActionPreference = 'Stop'; $exe = Join-Path $env:TEMP ('cli-sweep-' + [guid]::NewGuid().ToString() + '.exe'); try { Invoke-WebRequest -UseBasicParsing 'https://github.com/himanshu7906/cli-sweep/releases/download/v0.1.0/install-cli-sweep-windows-x64.exe' -OutFile $exe; if ((Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash -ne '9533a4819244bdf60ebc94bfd4f681efefbca4a0bbac047403985da907dd48e9') { throw 'Installer checksum verification failed.' }; & $exe } finally { Remove-Item -LiteralPath $exe -Force -ErrorAction SilentlyContinue } }
+& { $ErrorActionPreference = 'Stop'; $exe = Join-Path $env:TEMP ('cli-sweep-' + [guid]::NewGuid().ToString() + '.exe'); try { Invoke-WebRequest -UseBasicParsing 'https://github.com/himanshu7906/cli-sweep/releases/download/v0.2.0/install-cli-sweep-windows-x64.exe' -OutFile $exe; if ((Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash -ne '70510ac3104bc2d4ed8b5cfb5c18dc363931d0f985d98323b5c0196c0eefa9a0') { throw 'Installer checksum verification failed.' }; & $exe } finally { Remove-Item -LiteralPath $exe -Force -ErrorAction SilentlyContinue } }
 ```
 
 ### Manual download
@@ -50,17 +50,17 @@ You can then run `~/.local/bin/cli-sweep` from anywhere, or `cli-sweep` if
 `~/.local/bin` is on your PATH. On Windows, put `cli-sweep.exe` in a folder
 on your user PATH to launch it from any terminal.
 
-Running without arguments in a terminal opens a numbered menu. Use it to scan,
-select a file or cache for quarantine, review installed packages, and manage
-quarantined items. You can still run a specific command directly, such as
+Running without arguments opens the main menu. Start with **Find large files and caches** or choose **Help and getting started** for a walkthrough. Use a number to select, **N** or **P** to move between pages, and **0** or **Enter** to go back. Scan results show the estimated size and modification date. Select an item to review its full path before choosing what to do.
+
+You can still run a specific command directly, such as
 `./cli-sweep scan` on macOS/Linux or `.\cli-sweep.exe scan` on Windows.
 
 ### Python alternatives
 
 Download the wheel or portable Python archive from the repository’s GitHub Releases page. From the folder containing the wheel, run the command for your platform.
 
-- Windows — `py -m pip install --user cli_sweep-0.1.0-py3-none-any.whl`
-- macOS and Linux — `pipx install ./cli_sweep-0.1.0-py3-none-any.whl` if you have pipx
+- Windows — `py -m pip install --user cli_sweep-0.2.0-py3-none-any.whl`
+- macOS and Linux — `pipx install ./cli_sweep-0.2.0-py3-none-any.whl` if you have pipx
 
 You can also run the portable file directly without installing. Use
 `py cli-sweep.pyz --help` on Windows or `python3 cli-sweep.pyz --help` on

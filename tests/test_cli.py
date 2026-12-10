@@ -65,5 +65,22 @@ class CleanupTests(unittest.TestCase):
                 app.inventory("npm")
 
 
+class MenuTests(unittest.TestCase):
+    def test_next_previous_and_select(self):
+        options = [(f"Item {i}", i) for i in range(1, 12)]
+        with patch("builtins.input", side_effect=["n", "p", "n", "2"]):
+            with contextlib.redirect_stdout(io.StringIO()) as out:
+                self.assertEqual(app.choose("Results", "Choose an item.", options), 10)
+        self.assertIn("Showing 9-11 of 11", out.getvalue())
+        self.assertIn("Showing 1-8 of 11", out.getvalue())
+
+    def test_help_and_back_to_main(self):
+        with patch("builtins.input", side_effect=["5", "0"]):
+            with contextlib.redirect_stdout(io.StringIO()) as out:
+                app.interactive()
+        self.assertIn("How to use CLI Sweep", out.getvalue())
+        self.assertIn("Scanning only reads files.", out.getvalue())
+
+
 if __name__ == "__main__":
     unittest.main()

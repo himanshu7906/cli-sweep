@@ -16,6 +16,17 @@ HOME = Path.home().resolve()
 VAULT = HOME / ".cli-sweep-quarantine"
 PACKAGE = re.compile(r"(?:@[A-Za-z0-9][A-Za-z0-9._-]*/)?[A-Za-z0-9][A-Za-z0-9._+-]*")
 MANAGERS = ("npm", "pipx", "brew", "cargo")
+MANAGER_LABELS = {
+    "npm": "npm (global JavaScript packages)",
+    "pipx": "pipx (Python command-line tools)",
+    "brew": "Homebrew (formulas and casks)",
+    "cargo": "Cargo (Rust command-line tools)",
+}
+ERRORS = (OSError, ValueError, subprocess.SubprocessError, KeyError)
+
+
+class Cancelled(ValueError):
+    """The user declined a confirmation."""
 
 
 def safe_path(value):
@@ -82,7 +93,7 @@ def display_size(value):
 
 
 def scan_results(args):
-    if args.limit < 1:
+    if args.limit is not None and args.limit < 1:
         raise ValueError("--limit must be at least 1.")
     root = Path(args.root).expanduser().absolute() if args.root else HOME
     if root != HOME:
@@ -130,8 +141,8 @@ def confirm(message, response="yes"):
     print(message)
     if not sys.stdin.isatty():
         raise ValueError("This action requires an interactive terminal.")
-    if input(f"Type {response!r} to continue: ") != response:
-        raise ValueError("Cancelled.")
+    if input(f"Type {response!r} to continue, or press Enter to cancel: ").strip() != response:
+        raise Cancelled("Cancelled.")
 
 
 def quarantine(path):
@@ -312,94 +323,170 @@ def uninstall(args):
     run_manager(manager, "uninstall", *options, name, capture=False)
 
 
-def choose(title, options):
+def heading(title, description):
+    print(f"\nCLI Sweep  /  {title}" if title else "\nCLI Sweep")
+    print("-" * 48)
+    print(description)
+
+
+def choose(title, description, options, *, back="Main menu"):
     options = list(options)
+    heading(title, description)
     if not options:
-        print("No matching items.")
         return None
-    print(f"\n{title}")
-    for i, (label, _) in enumerate(options, 1):
-        print(f"  {i:>2}. {label}")
-    print("   0. Back" if title != "CLI Sweep" else "   0. Exit")
+    page_size = 8
+    page = 0
     while True:
-        answer = input("Choose a number [0]: ").strip()
-        if answer in ("", "0"):
-            return None
-        if answer.isascii() and answer.isdecimal() and len(answer) <= len(str(len(options))):
-            index = int(answer)
-            if 1 <= index <= len(options):
-                return options[index - 1][1]
-        print("Enter one of the listed numbers.")
+        start = page * page_size
+        shown = options[start:start + page_size]
+        for index, (label, _) in enumerate(shown, 1):
+            print(f"  {index}. {label}")
+        if len(options) > page_size:
+            end = start + len(shown)
+            controls = []
+            if start:
+                controls.append("P  Previous")
+            if end < len(options):
+                controls.append("N  Next")
+            print(f"  Showing {start + 1}-{end} of {len(options)}   " + "   ".join(controls))
+        print(f"  0. {back}")
+        while True:
+            answer = input("Choose an option [0]: ").strip().lower()
+            if answer in ("", "0", "b", "back"):
+                return None
+            if answer in "12345678" and len(answer) == 1 and int(answer) <= len(shown):
+                return shown[int(answer) - 1][1]
+            if answer == "n" and start + len(shown) < len(options):
+                page += 1
+                break
+            if answer == "p" and page:
+                page -= 1
+                break
+            print("Choose a number or a page control shown above.")
 
 
 def browse_files():
-    kind = choose("Review disk space", [("Hidden items", "hidden"), ("Known caches", "cache")])
+    kind = choose("Find files", "Look for large hidden items or common developer caches.", [
+        ("Scan my home folder for hidden items", "home"),
+        ("Scan another folder inside my home folder", "folder"),
+        ("Show common developer caches", "cache"),
+    ])
     if kind is None:
         return
     root = None
-    if kind == "hidden":
-        root = input("Folder to scan [home]: ").strip() or None
-    print("Scanning. Larger folders may take a moment.")
-    rows = scan_results(argparse.Namespace(kind=kind, root=root, limit=25))
-    options = []
-    for size, _, path, modified, partial in rows:
+    if kind == "folder":
+        root = input("Paste a folder path, or press Enter to go back: ").strip().strip('"')
+        if not root:
+            return
+    scan_kind = "cache" if kind == "cache" else "hidden"
+    print("\nScanning... Larger folders may take a moment.", flush=True)
+    rows = scan_results(argparse.Namespace(kind=scan_kind, root=root, limit=None))
+    if not rows:
+        print("No matching items found in the selected location.")
+        return
+    results = []
+    for row in rows:
+        total, category, path, modified, partial = row
         date = datetime.fromtimestamp(modified).date()
-        label = f"{display_size(size)}  {date}  {str(path)!r}"
-        if partial:
-            label += " (partial)"
-        options.append((label, path))
-    path = choose("Select an item to review for quarantine", options)
-    if path is not None:
-        quarantine(path)
+        name = category.split("/", 1)[-1] if scan_kind == "cache" else path.name
+        suffix = " (partial)" if partial else ""
+        results.append((f"{display_size(total).strip():>10}  {date}  {name!r}{suffix}", row))
+    row = choose("Scan results", "Size, date modified, and name. Select an item to see its full path.", results)
+    if row is None:
+        return
+    total, _, path, modified, partial = row
+    heading("Review file", f"Path: {str(path)!r}\n"
+            f"Estimated size: {display_size(total).strip()}{' (partial)' if partial else ''}\n"
+            f"Modified: {datetime.fromtimestamp(modified).date()}\n"
+            "The date shows when the item changed. Keep settings and credentials you still need.")
+    print("Quarantine lets you restore the item later. Space is freed when you delete it from quarantine.")
+    quarantine(path)
+    print("Use 'Manage quarantined files' from the main menu to restore or delete it.")
 
 
 def browse_packages():
-    manager = choose("Package managers on PATH", [(m, m) for m in MANAGERS if shutil.which(m)])
+    available = [(MANAGER_LABELS[m], m) for m in MANAGERS if shutil.which(m)]
+    if not available:
+        print("No supported package managers found. CLI Sweep checks npm, pipx, Homebrew, and Cargo.")
+        return
+    manager = choose("Installed software", "Choose the package manager you used to install the tool.", available)
     if manager is None:
         return
+    print(f"Checking {MANAGER_LABELS[manager]}...", flush=True)
     items = inventory(manager)
-    selection = choose("Select a package to review for uninstall", [
+    if not items:
+        print("This package manager has no packages to show.")
+        return
+    selection = choose("Installed packages", "Select a package to review its uninstall command.", [
         (f"{name!r}  {version!r}" + (f" [{kind}]" if kind else ""), (name, kind))
         for (name, kind), version in sorted(items.items())
     ])
     if selection is not None:
         name, kind = selection
+        print("Package removals may affect other tools and cannot be restored through quarantine.")
         uninstall(argparse.Namespace(manager=manager, package=name, kind=kind))
+        print(f"Uninstalled {name!r} using {manager}.")
 
 
 def browse_vault():
-    token = choose("Quarantined items", [(repr(path), token) for token, path in vault_items()])
-    if token is None:
+    entries = list(vault_items())
+    if not entries:
+        print("Quarantine is empty. Files you move there from a scan will appear here.")
         return
-    action = choose("Manage quarantined item", [
-        ("Restore to original location", "restore"),
-        ("Delete permanently and free space", "purge"),
+    selected = choose("Quarantine", "Select an item by its original path.", [
+        (repr(path), (token, path)) for token, path in entries
+    ])
+    if selected is None:
+        return
+    token, path = selected
+    total, partial = size_of(safe_path(vault_entry(token) / "payload"))
+    suffix = " (partial)" if partial else ""
+    action = choose("Review quarantined file", f"Original path: {path!r}\n"
+                    f"Estimated size: {display_size(total).strip()}{suffix}", [
+        ("Restore to the original location", "restore"),
+        ("Permanently delete to free space", "purge"),
     ])
     if action is not None:
         finish_entry(argparse.Namespace(id=token, action=action))
 
 
 def lookup():
-    name = input("Command name: ").strip()
+    heading("Find a command", "See which executable your terminal finds for a command such as node or git.")
+    name = input("Command name, or Enter to go back: ").strip()
     if name:
-        print(shutil.which(name) or "Command not found on PATH.")
+        found = shutil.which(name)
+        print(f"Executable: {found!r}" if found else f"Your terminal could not find {name!r} on PATH.")
+
+
+def show_help():
+    heading("How to use CLI Sweep",
+            "1. Start with 'Find large files and caches'. Scanning only reads files.\n"
+            "2. Review a file's full path and estimated size before moving it to quarantine.\n"
+            "3. Use 'Manage quarantined files' to restore it or permanently delete it.\n"
+            "Use 'Review installed packages' for tools managed by npm, pipx, Homebrew, or Cargo.\n"
+            "Use 0, Enter, or Back to leave a menu. Use N and P on multi-page lists.")
 
 
 def interactive():
     options = [
-        ("Find large hidden items and caches", browse_files),
+        ("Find large files and caches", browse_files),
         ("Review installed packages", browse_packages),
-        ("Locate a command", lookup),
-        ("Restore or delete quarantined items", browse_vault),
+        ("Find where a command is installed", lookup),
+        ("Manage quarantined files", browse_vault),
+        ("Help and getting started", show_help),
     ]
     while True:
-        action = choose("CLI Sweep", options)
+        action = choose("", "Start with a scan to see what is taking up space.", options, back="Exit")
         if action is None:
             return
         try:
             action()
-        except (OSError, ValueError, subprocess.SubprocessError, KeyError) as exc:
-            print(f"cli-sweep: {exc}", file=sys.stderr)
+        except Cancelled:
+            print("Cancelled. No changes made.")
+        except ERRORS as exc:
+            print(f"Could not complete the action: {exc}", file=sys.stderr)
+        except KeyboardInterrupt:
+            print("\nReturned to the main menu.")
 
 
 def cli():
@@ -450,7 +537,7 @@ def cli():
         return 0
     except EOFError:
         return 0
-    except (OSError, ValueError, subprocess.SubprocessError, KeyError) as exc:
+    except ERRORS as exc:
         print(f"cli-sweep: {exc}", file=sys.stderr)
         return 1
     except KeyboardInterrupt:
