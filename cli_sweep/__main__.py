@@ -8,6 +8,8 @@ import shutil
 import stat
 import subprocess
 import sys
+import textwrap
+import unicodedata
 import uuid
 from datetime import datetime
 from pathlib import Path
@@ -323,46 +325,107 @@ def uninstall(args):
     run_manager(manager, "uninstall", *options, name, capture=False)
 
 
+def terminal_width():
+    return max(16, min(86, shutil.get_terminal_size().columns))
+
+
+def style(text, code):
+    if "NO_COLOR" in os.environ or os.environ.get("TERM") == "dumb" or not sys.stdout.isatty():
+        return text
+    if os.name == "nt" and not (os.environ.get("WT_SESSION") or os.environ.get("TERM_PROGRAM")):
+        return text
+    return f"\x1b[{code}m{text}\x1b[0m"
+
+
+def cell_width(char):
+    if unicodedata.combining(char):
+        return 0
+    return 2 if unicodedata.east_asian_width(char) in ("W", "F") else 1
+
+
+def fitted(text, width):
+    sizes = [cell_width(char) for char in text]
+    if sum(sizes) <= width:
+        return text
+    remaining = width - 3
+    for index, size in enumerate(sizes):
+        remaining -= size
+        if remaining < 0:
+            return text[:index] + "..."
+    return text
+
+
 def heading(title, description):
-    print(f"\nCLI Sweep  /  {title}" if title else "\nCLI Sweep")
-    print("-" * 48)
-    print(description)
+    width = terminal_width()
+    print()
+    print(style("+" + "-" * (width - 2) + "+", "36"))
+    label = fitted("CLI SWEEP  /  " + title, width - 4)
+    padding = width - 4 - sum(map(cell_width, label))
+    print(style("| " + label + " " * padding + " |", "1;36"))
+    print(style("+" + "-" * (width - 2) + "+", "36"))
+    for line in description.splitlines():
+        print(textwrap.fill(line, width=width - 3, initial_indent="  ", subsequent_indent="  ",
+                            break_long_words=True, break_on_hyphens=False))
+    print()
 
 
-def choose(title, description, options, *, back="Main menu"):
+def choose(title, description, options, *, back="Main menu", columns=()):
     options = list(options)
     heading(title, description)
     if not options:
         return None
+    width = terminal_width()
     page_size = 8
     page = 0
     while True:
         start = page * page_size
         shown = options[start:start + page_size]
+        show_columns = columns and width >= 48
+        if show_columns:
+            print(style(f"      {columns[0]:>10}  {columns[1]:10}  {columns[2]}", "1;36"))
+            print("      " + "-" * (width - 6))
         for index, (label, _) in enumerate(shown, 1):
-            print(f"  {index}. {label}")
+            key = style(f"[{index}]", "1;36")
+            if show_columns:
+                first, second, last = label
+                print(f"  {key} {first:>10}  {second:10}  {fitted(last, width - 30)}")
+            elif columns:
+                print(f"  {key} {fitted(label[-1], width - 6)}")
+                print(f"      {label[0]}  {label[1]}")
+            else:
+                lines = textwrap.wrap(label, width=width - 6, break_on_hyphens=False)
+                print(f"  {key} {lines[0]}")
+                for line in lines[1:]:
+                    print(f"      {line}")
+        print()
+        controls = [f"0 {back}"]
+        if start:
+            controls.append("P Previous")
+        end = start + len(shown)
+        if end < len(options):
+            controls.append("N Next")
+        footer = "  |  ".join(controls)
         if len(options) > page_size:
-            end = start + len(shown)
-            controls = []
-            if start:
-                controls.append("P  Previous")
-            if end < len(options):
-                controls.append("N  Next")
-            print(f"  Showing {start + 1}-{end} of {len(options)}   " + "   ".join(controls))
-        print(f"  0. {back}")
+            page_label = f"Showing {start + 1}-{end} of {len(options)}"
+            if len(footer) + len(page_label) + 5 <= width:
+                footer += "  |  " + page_label
+            else:
+                print(f"  {page_label}")
+        for line in textwrap.wrap(footer, width=max(14, width - 2)):
+            print(style(f"  {line}", "36"))
         while True:
-            answer = input("Choose an option [0]: ").strip().lower()
+            answer = input("  Select [0] > ").strip().lower()
             if answer in ("", "0", "b", "back"):
                 return None
-            if answer in "12345678" and len(answer) == 1 and int(answer) <= len(shown):
+            if len(answer) == 1 and answer in "12345678" and int(answer) <= len(shown):
                 return shown[int(answer) - 1][1]
-            if answer == "n" and start + len(shown) < len(options):
+            if answer == "n" and end < len(options):
                 page += 1
                 break
             if answer == "p" and page:
                 page -= 1
                 break
-            print("Choose a number or a page control shown above.")
+            print("  Use a number or page control shown above.")
 
 
 def browse_files():
@@ -390,12 +453,13 @@ def browse_files():
         date = datetime.fromtimestamp(modified).date()
         name = category.split("/", 1)[-1] if scan_kind == "cache" else path.name
         suffix = " (partial)" if partial else ""
-        results.append((f"{display_size(total).strip():>10}  {date}  {name!r}{suffix}", row))
-    row = choose("Scan results", "Size, date modified, and name. Select an item to see its full path.", results)
+        results.append(((display_size(total).strip(), str(date), f"{name!r}{suffix}"), row))
+    row = choose("Scan results", "Select an item to review its full path and cleanup options.",
+                 results, columns=("SIZE", "MODIFIED", "ITEM"))
     if row is None:
         return
     total, _, path, modified, partial = row
-    heading("Review file", f"Path: {str(path)!r}\n"
+    heading("Review before quarantining", f"Path: {str(path)!r}\n"
             f"Estimated size: {display_size(total).strip()}{' (partial)' if partial else ''}\n"
             f"Modified: {datetime.fromtimestamp(modified).date()}\n"
             "The date shows when the item changed. Keep settings and credentials you still need.")
@@ -476,15 +540,16 @@ def interactive():
         ("Help and getting started", show_help),
     ]
     while True:
-        action = choose("", "Start with a scan to see what is taking up space.", options, back="Exit")
+        action = choose("Main menu", "Review disk space, installed tools, and quarantined files. "
+                        "Start with a scan to see what is taking up space.", options, back="Exit")
         if action is None:
             return
         try:
             action()
         except Cancelled:
-            print("Cancelled. No changes made.")
+            print(style("  Cancelled. No changes made.", "33"))
         except ERRORS as exc:
-            print(f"Could not complete the action: {exc}", file=sys.stderr)
+            print(f"  Could not complete the action: {exc}", file=sys.stderr)
         except KeyboardInterrupt:
             print("\nReturned to the main menu.")
 

@@ -74,6 +74,18 @@ class MenuTests(unittest.TestCase):
         self.assertIn("Showing 9-11 of 11", out.getvalue())
         self.assertIn("Showing 1-8 of 11", out.getvalue())
 
+    def test_scan_table_fits_wide_and_narrow_terminals(self):
+        label = ("1.0 MiB", "2026-12-10", "長い名前" * 12)
+        for width in (40, 80):
+            with self.subTest(width=width), patch.object(app, "terminal_width", return_value=width):
+                with patch("builtins.input", return_value="1"), contextlib.redirect_stdout(io.StringIO()) as out:
+                    selected = app.choose("Scan results", "Review a file.", [(label, 42)],
+                                          columns=("SIZE", "MODIFIED", "ITEM"))
+                self.assertEqual(selected, 42)
+                lines = out.getvalue().splitlines()
+                self.assertTrue(all(sum(map(app.cell_width, line)) <= width for line in lines))
+                self.assertEqual(any("MODIFIED" in line for line in lines), width == 80)
+
     def test_help_and_back_to_main(self):
         with patch("builtins.input", side_effect=["5", "0"]):
             with contextlib.redirect_stdout(io.StringIO()) as out:
