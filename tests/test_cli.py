@@ -94,5 +94,37 @@ class MenuTests(unittest.TestCase):
         self.assertIn("Scanning only reads files.", out.getvalue())
 
 
+class InventoryTests(unittest.TestCase):
+    def test_history_formats_and_unknown_dates(self):
+        with tempfile.TemporaryDirectory() as root:
+            fixtures = []
+            for kind, content in (
+                ("bash", "#1700000000\ngit status\n#1700000010\npython --version\n"),
+                ("zsh", ": 1700000020:0;git log\n"),
+                ("fish", "- cmd: node -v\n  when: 1700000030\n"),
+                ("plain", "npm list\ngit --version\n"),
+            ):
+                history = Path(root) / kind
+                history.write_text(content, encoding="utf-8")
+                fixtures.append((kind, history))
+            with patch.object(app, "history_sources", return_value=fixtures):
+                records = app.last_launches()
+        self.assertEqual(records, {"git": 1700000020, "python": 1700000010, "node": 1700000030, "npm": None})
+        self.assertEqual(app.usage_label("npm", records), "Seen (date unknown)")
+        self.assertEqual(app.usage_label("missing", records), "No saved history")
+
+    def test_node_inventory_in_project(self):
+        with tempfile.TemporaryDirectory() as root:
+            folder = Path(root) / "node_modules" / "@example" / "lib"
+            folder.mkdir(parents=True)
+            (folder / "package.json").write_text(
+                '{"name":"@example/lib","version":"1.2.3","bin":{"example":"index.js"}}',
+                encoding="utf-8",
+            )
+            with patch.object(app.Path, "cwd", return_value=Path(root)):
+                _, items = app.node_libraries()
+        self.assertEqual(items, [("@example/lib", "1.2.3", str(folder), ("example",))])
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -325,6 +325,272 @@ def uninstall(args):
     run_manager(manager, "uninstall", *options, name, capture=False)
 
 
+def windows_extensions():
+    return [suffix.lower() for suffix in os.environ.get("PATHEXT", ".COM;.EXE;.BAT;.CMD").split(";")
+            if suffix.startswith(".")]
+
+
+def command_key(name):
+    if os.name != "nt":
+        return name
+    key = name.casefold()
+    suffix = Path(key).suffix
+    return key[:-len(suffix)] if suffix in windows_extensions() or suffix == ".ps1" else key
+
+
+def path_apps():
+    """Return one entry per executable name, in PATH resolution order."""
+    apps = {}
+    extensions = windows_extensions() if os.name == "nt" else []
+    precedence = {suffix: index for index, suffix in reversed(list(enumerate(extensions)))}
+    for directory in os.get_exec_path():
+        directory = directory.strip('"') if os.name == "nt" else directory
+        if not directory or not Path(directory).is_absolute():
+            continue
+        entries_in_directory = {}
+        try:
+            with os.scandir(directory) as entries:
+                for entry in entries:
+                    try:
+                        if not entry.is_file():
+                            continue
+                    except OSError:
+                        continue
+                    suffix = Path(entry.name).suffix.lower()
+                    rank = precedence.get(suffix, -1) if os.name == "nt" else 0
+                    if rank == -1 or (os.name != "nt" and not os.access(entry.path, os.X_OK)):
+                        continue
+                    key = entry.name[:-len(suffix)].casefold() if os.name == "nt" else entry.name
+                    if key not in entries_in_directory or rank < entries_in_directory[key][0]:
+                        entries_in_directory[key] = (rank, entry.path)
+        except OSError:
+            continue
+        for key, (_, path) in entries_in_directory.items():
+            apps.setdefault(key, path)
+    return apps
+
+
+def history_sources():
+    if os.name == "nt":
+        app_data = os.environ.get("APPDATA")
+        if app_data:
+            for name in ("Windows/PowerShell", "PowerShell"):
+                directory = Path(app_data) / "Microsoft" / name / "PSReadLine"
+                for path in directory.glob("*_history.txt"):
+                    yield "plain", path
+    else:
+        yield "bash", HOME / ".bash_history"
+        yield "zsh", HOME / ".zsh_history"
+        data = Path(os.environ.get("XDG_DATA_HOME") or HOME / ".local" / "share")
+        yield "fish", data / "fish" / "fish_history"
+        override = os.environ.get("HISTFILE")
+        if override:
+            shell = Path(os.environ.get("SHELL", "")).name
+            yield shell if shell in ("bash", "zsh") else "plain", Path(override).expanduser()
+
+
+def recent_history(path):
+    """Read only the tail of a regular history file."""
+    with path.open("rb") as stream:
+        offset = max(0, stream.seek(0, os.SEEK_END) - 4 * 1024 * 1024)
+        stream.seek(offset)
+        if offset:
+            stream.readline()
+        return stream.read().decode("utf-8", errors="replace").splitlines()
+
+
+def history_commands(kind, lines):
+    pending = None
+    for line in lines:
+        if kind == "fish":
+            if line.startswith("- cmd: "):
+                if pending is not None:
+                    yield pending, None
+                pending = line[7:]
+            elif pending is not None and line.startswith("  when: "):
+                date = line[8:]
+                yield pending, int(date) if date.isascii() and date.isdecimal() and len(date) <= 12 else None
+                pending = None
+            continue
+        if kind == "bash" and re.fullmatch(r"#[0-9]{9,12}", line):
+            pending = int(line[1:])
+            continue
+        extended = re.fullmatch(r": ([0-9]{9,12}):[0-9]+;(.*)", line) if kind == "zsh" else None
+        if extended:
+            yield extended[2], int(extended[1])
+        elif line.strip() and not line.lstrip().startswith("#"):
+            yield line, pending
+        pending = None
+    if kind == "fish" and pending is not None:
+        yield pending, None
+
+
+def history_name(line):
+    # Parse a leading command token only. Arguments and history text are never displayed.
+    match = re.match(r"""^\s*(?:&\s+)?(?:"([^"]+)"|'([^']+)'|([^\s;&|<>]+))""", line)
+    if not match:
+        return ""
+    command = next(part for part in match.groups() if part is not None)
+    if os.name == "nt":
+        command = command.replace("\\", "/")
+    return command_key(command.rsplit("/", 1)[-1])
+
+
+def last_launches():
+    records = {}
+    for kind, path in set(history_sources()):
+        try:
+            if not path.is_file():
+                continue
+            for line, stamp in history_commands(kind, recent_history(path)):
+                name = history_name(line)
+                if name:
+                    existing = records.setdefault(name, None)
+                    if stamp is not None and (existing is None or existing < stamp):
+                        records[name] = stamp
+        except OSError:
+            continue
+    return records
+
+
+def usage_label(name, records):
+    if name not in records:
+        return "No saved history"
+    stamp = records[name]
+    if stamp is None:
+        return "Seen (date unknown)"
+    try:
+        return datetime.fromtimestamp(stamp).strftime("%Y-%m-%d %H:%M")
+    except (OverflowError, OSError, ValueError):
+        return "Seen (date unknown)"
+
+
+def python_libraries():
+    # The bundled interpreter belongs to CLI Sweep. Inspect the user's Python instead.
+    candidates = ("python", "py", "python3") if os.name == "nt" else ("python3", "python")
+    python = next((path for name in candidates if (path := shutil.which(name))), None)
+    if not python:
+        raise ValueError("Python is not on PATH. Start CLI Sweep from your Python environment to see its libraries.")
+    code = """
+import json, site, sys
+from importlib.metadata import distributions
+paths = list(sys.path) + [site.getusersitepackages()]
+items = []
+for dist in distributions(path=paths):
+    name = dist.metadata.get('Name')
+    if name:
+        scripts = sorted(entry.name for entry in dist.entry_points if entry.group == 'console_scripts')
+        items.append([name, dist.version or '', str(dist.locate_file('')), scripts])
+print(json.dumps(items))
+"""
+    output = subprocess.run([python, "-I", "-c", code], check=True, capture_output=True,
+                            encoding="utf-8", errors="replace", timeout=20).stdout
+    return python, sorted(set((name, version, path, tuple(scripts))
+                              for name, version, path, scripts in json.loads(output)))
+
+
+def node_libraries():
+    modules = next((folder / "node_modules" for folder in (Path.cwd(), *Path.cwd().parents)
+                    if (folder / "node_modules").is_dir()), None)
+    if modules is None:
+        raise ValueError("Open your Node.js project folder in the terminal and run CLI Sweep there.")
+    roots = []
+    for entry in modules.iterdir():
+        if entry.name.startswith("@") and entry.is_dir():
+            roots.extend(entry.iterdir())
+        elif not entry.name.startswith("."):
+            roots.append(entry)
+    items = []
+    for path in roots:
+        try:
+            data = json.loads((path / "package.json").read_text(encoding="utf-8"))
+            name = data.get("name")
+            if not isinstance(name, str):
+                continue
+            bins = data.get("bin")
+            scripts = tuple(sorted(bins)) if isinstance(bins, dict) else (name.rsplit("/", 1)[-1],) if isinstance(bins, str) else ()
+            items.append((name, str(data.get("version", "")), str(path), scripts))
+        except (OSError, ValueError, AttributeError):
+            continue
+    return str(modules), sorted(items)
+
+
+def related_usage(scripts, records):
+    matched = [command_key(name) for name in scripts if command_key(name) in records]
+    if not matched:
+        return "Unknown"
+    name = max(matched, key=lambda key: records[key] or 0)
+    return f"{name!r}: {usage_label(name, records)}"
+
+
+def app_entries(query):
+    records = last_launches()
+    apps = path_apps()
+    matches = [name for name in apps if query.casefold() in name.casefold()]
+    matches.sort(key=lambda name: (name not in records, -(records.get(name) or 0), name.casefold()))
+    return [(name, apps[name], usage_label(name, records)) for name in matches]
+
+
+def list_apps(args):
+    entries = app_entries(args.query)
+    print("CLI apps on PATH | Last recorded command launch | Executable")
+    for name, path, usage in entries:
+        print(f"{name!r:<24} {usage:<23} {path!r}")
+    if not entries:
+        print("No matching CLI apps on PATH.")
+
+
+def list_libraries(args):
+    source, items = (python_libraries if args.ecosystem == "python" else node_libraries)()
+    records = last_launches()
+    print(f"Installed libraries in {source!r}")
+    print("Package | Version | Related CLI history | Location")
+    for name, version, path, scripts in items:
+        if args.query.casefold() in name.casefold():
+            print(f"{name!r:<32} {version!r:<14} {related_usage(scripts, records):<30} {path!r}")
+    print("Library imports are not recorded. Related CLI history only covers command names.")
+
+
+def browse_apps():
+    query = input("Filter CLI apps by name, or press Enter to show all: ").strip()
+    entries = app_entries(query)
+    if not entries:
+        print("No matching CLI apps on PATH.")
+        return
+    selected = choose("CLI apps", "Choose a command to see its executable and saved launch history.", [
+        (f"{name!r}  |  {usage}", (name, path, usage)) for name, path, usage in entries
+    ])
+    if selected:
+        name, path, usage = selected
+        heading("CLI app details", f"Command: {name!r}\nExecutable: {path!r}\nLast recorded launch: {usage}\n"
+                "History matches the command name. It cannot identify aliases or verify which executable ran.")
+
+
+def browse_libraries():
+    loader = choose("Installed libraries", "Choose the environment you want to inspect.", [
+        ("Python libraries for the Python on PATH", python_libraries),
+        ("Node.js libraries in the current project", node_libraries),
+    ])
+    if loader is None:
+        return
+    query = input("Filter by library name, or press Enter to show all: ").strip().casefold()
+    source, items = loader()
+    matches = [entry for entry in items if query in entry[0].casefold()]
+    if not matches:
+        print("No matching libraries in this environment.")
+        return
+    records = last_launches()
+    selected = choose("Installed libraries", f"Environment: {source!r}. Select a library to review its location and CLI history.", [
+        (f"{item[0]!r}  {item[1]!r}  |  {related_usage(item[3], records)}", item) for item in matches
+    ])
+    if selected:
+        name, version, path, scripts = selected
+        commands = ", ".join(repr(script) for script in scripts) or "None declared"
+        heading("Library details", f"Package: {name!r}  Version: {version!r}\nLocation: {path!r}\n"
+                f"CLI commands: {commands}\nRelated CLI history: {related_usage(scripts, records)}\n"
+                "Library imports are not recorded.")
+
+
 def terminal_width():
     return max(16, min(86, shutil.get_terminal_size().columns))
 
@@ -575,6 +841,8 @@ def show_help():
             "2. Review a file's full path and estimated size before moving it to quarantine.\n"
             "3. Use 'Manage quarantined files' to restore it or permanently delete it.\n"
             "Use 'Review installed packages' for tools managed by npm, pipx, Homebrew, or Cargo.\n"
+            "Browse CLI apps for executables on PATH. Browse installed libraries for Python and Node.js.\n"
+            "Last launch comes from saved shell history. History may not contain dates.\n"
             "Use 0, Enter, or Back to leave a menu. Use N and P on multi-page lists.")
 
 
@@ -585,6 +853,8 @@ def interactive():
         ("Find where a command is installed", lookup),
         ("Manage quarantined files", browse_vault),
         ("Help and getting started", show_help),
+        ("Browse CLI apps", browse_apps),
+        ("Browse installed libraries", browse_libraries),
     ]
     cards = list(zip((label for label, _ in options), (
         "Compare file sizes and review hidden items.",
@@ -592,6 +862,8 @@ def interactive():
         "See the executable your terminal uses.",
         "Restore files or free disk space.",
         "Learn how to scan and clean up safely.",
+        "Find executables and saved launch history.",
+        "Inspect Python and project Node.js libraries.",
     )))
     while True:
         action = choose("Main menu", "Start with a scan to see what is taking up space.", options,
@@ -621,6 +893,15 @@ def cli():
     command = commands.add_parser("packages", help="List installed packages")
     command.add_argument("manager", choices=MANAGERS, nargs="?")
     command.set_defaults(handler=packages)
+
+    command = commands.add_parser("apps", help="List CLI apps on PATH and last recorded launches")
+    command.add_argument("query", nargs="?", default="")
+    command.set_defaults(handler=list_apps)
+
+    command = commands.add_parser("libraries", help="List installed Python or Node.js libraries")
+    command.add_argument("ecosystem", choices=("python", "npm"))
+    command.add_argument("query", nargs="?", default="")
+    command.set_defaults(handler=list_libraries)
 
     command = commands.add_parser("uninstall", help="Uninstall one listed package with its manager")
     command.add_argument("manager", choices=MANAGERS)
